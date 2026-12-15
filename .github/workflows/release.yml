@@ -1,0 +1,116 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Compile and package JAR
+        run: |
+          mkdir -p out dist
+          javac -d out src/*.java
+          cp chess_v3.nnue out/chess_v3.nnue
+          jar --create --file dist/chess-v3.jar --main-class Main -C out .
+
+      - name: Smoke test JAR
+        run: |
+          printf "uci\nisready\nposition startpos\ngo depth 6\nquit\n" | java -jar dist/chess-v3.jar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chess-v3-jar
+          path: dist/chess-v3.jar
+
+  build-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: chess-v3-linux-x64
+            file: chess-v3-linux-x64
+          - os: windows-latest
+            name: chess-v3-windows-x64
+            file: chess-v3-windows-x64.exe
+          - os: macos-latest
+            name: chess-v3-macos-arm64
+            file: chess-v3-macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '21'
+          distribution: graalvm
+
+      - name: Setup MSVC (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile Java sources
+        shell: bash
+        run: |
+          mkdir -p out dist
+          javac -d out src/*.java
+          cp chess_v3.nnue out/chess_v3.nnue
+
+      - name: Build native executable (Unix)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          native-image -O2 -cp out -H:IncludeResources='chess_v3\.nnue' -o "dist/${{ matrix.name }}" Main
+
+      - name: Build native executable (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: cmd
+        run: |
+          native-image -O2 -cp out -H:IncludeResources=chess_v3\.nnue -o dist\${{ matrix.name }} Main
+
+      - name: Smoke test native executable (Unix)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          printf "uci\nisready\nposition startpos\ngo depth 6\nquit\n" | "./dist/${{ matrix.file }}"
+
+      - name: Smoke test native executable (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          @("uci", "isready", "position startpos", "go depth 6", "quit") | & ".\dist\${{ matrix.file }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.file }}
+
+  release:
+    needs: [build-jar, build-native]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
