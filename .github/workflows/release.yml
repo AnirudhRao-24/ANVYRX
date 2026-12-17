@@ -23,13 +23,13 @@ jobs:
       - name: Compile and package JAR
         run: |
           mkdir -p out dist
-          javac -d out src/*.java
+          javac --add-modules jdk.incubator.vector -d out src/*.java
           cp chess_v3.nnue out/chess_v3.nnue
           jar --create --file dist/chess-v3.jar --main-class Main -C out .
 
       - name: Smoke test JAR
         run: |
-          printf "uci\nisready\nposition startpos\ngo depth 6\nquit\n" | java -jar dist/chess-v3.jar
+          printf "uci\nisready\nposition startpos\ngo depth 6\nquit\n" | java --add-modules jdk.incubator.vector -jar dist/chess-v3.jar
 
       - uses: actions/upload-artifact@v4
         with:
@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p out dist
-          javac -d out src/*.java
+          javac -d out $(ls src/*.java | grep -v NnueVector.java)
           cp chess_v3.nnue out/chess_v3.nnue
 
       - name: Build native executable (Unix)

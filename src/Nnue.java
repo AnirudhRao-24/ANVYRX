@@ -16,6 +16,64 @@ public final class Nnue {
     public static final int SCALE = 400;
 
     private static final int[] SCRELU_LUT = new int[65536];
+    private static final NnueKernel KERNEL = createKernel();
+
+    private static NnueKernel createKernel() {
+        try {
+            if (ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent()) {
+                return (NnueKernel) Class.forName("NnueVector").getDeclaredConstructor().newInstance();
+            }
+        } catch (Throwable ignored) {
+        }
+        return new ScalarKernel();
+    }
+
+    private static final class ScalarKernel implements NnueKernel {
+        @Override
+        public void addRow(short[] acc, short[] ftw, int base, int len) {
+            for (int i = 0; i < len; i++) {
+                acc[i] += ftw[base + i];
+            }
+        }
+
+        @Override
+        public void subRow(short[] acc, short[] ftw, int base, int len) {
+            for (int i = 0; i < len; i++) {
+                acc[i] -= ftw[base + i];
+            }
+        }
+
+        @Override
+        public void subAdd(short[] src, short[] dst, short[] ftw, int rOff, int aOff, int len) {
+            for (int i = 0; i < len; i++) {
+                dst[i] = (short) (src[i] - ftw[rOff + i] + ftw[aOff + i]);
+            }
+        }
+
+        @Override
+        public void subSubAdd(short[] src, short[] dst, short[] ftw, int r0Off, int r1Off, int aOff, int len) {
+            for (int i = 0; i < len; i++) {
+                dst[i] = (short) (src[i] - ftw[r0Off + i] - ftw[r1Off + i] + ftw[aOff + i]);
+            }
+        }
+
+        @Override
+        public int forwardScrelu(short[] stm, short[] nstm, short[] ow, int wOff, int len) {
+            int s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
+            int[] lut = SCRELU_LUT;
+            for (int i = 0; i < len; i += 8) {
+                s0 += lut[stm[i] & 0xFFFF] * ow[wOff + i]         + lut[nstm[i] & 0xFFFF] * ow[wOff + len + i];
+                s1 += lut[stm[i + 1] & 0xFFFF] * ow[wOff + i + 1] + lut[nstm[i + 1] & 0xFFFF] * ow[wOff + len + i + 1];
+                s2 += lut[stm[i + 2] & 0xFFFF] * ow[wOff + i + 2] + lut[nstm[i + 2] & 0xFFFF] * ow[wOff + len + i + 2];
+                s3 += lut[stm[i + 3] & 0xFFFF] * ow[wOff + i + 3] + lut[nstm[i + 3] & 0xFFFF] * ow[wOff + len + i + 3];
+                s4 += lut[stm[i + 4] & 0xFFFF] * ow[wOff + i + 4] + lut[nstm[i + 4] & 0xFFFF] * ow[wOff + len + i + 4];
+                s5 += lut[stm[i + 5] & 0xFFFF] * ow[wOff + i + 5] + lut[nstm[i + 5] & 0xFFFF] * ow[wOff + len + i + 5];
+                s6 += lut[stm[i + 6] & 0xFFFF] * ow[wOff + i + 6] + lut[nstm[i + 6] & 0xFFFF] * ow[wOff + len + i + 6];
+                s7 += lut[stm[i + 7] & 0xFFFF] * ow[wOff + i + 7] + lut[nstm[i + 7] & 0xFFFF] * ow[wOff + len + i + 7];
+            }
+            return s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7;
+        }
+    }
 
     private static volatile boolean loaded = false;
     private static volatile String loadedName = "";
@@ -204,9 +262,7 @@ public final class Nnue {
             while (bb != 0L) {
                 int sq = Long.numberOfTrailingZeros(bb);
                 int base = featureIndex(persp, bHm, p, sq) * HL;
-                for (int i = 0; i < HL; i++) {
-                    dst[i] += ftWeight[base + i];
-                }
+                KERNEL.addRow(dst, ftWeight, base, HL);
                 bb &= bb - 1;
             }
         }
@@ -221,19 +277,8 @@ public final class Nnue {
         short[] nstm = board.whiteToMove ? accB : accW;
         short[] ow = outWeight;
 
-        int s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
-        int[] lut = SCRELU_LUT;
-        for (int i = 0; i < HL; i += 8) {
-            s0 += lut[stm[i] & 0xFFFF] * ow[wOff + i]         + lut[nstm[i] & 0xFFFF] * ow[wOff + HL + i];
-            s1 += lut[stm[i + 1] & 0xFFFF] * ow[wOff + i + 1] + lut[nstm[i + 1] & 0xFFFF] * ow[wOff + HL + i + 1];
-            s2 += lut[stm[i + 2] & 0xFFFF] * ow[wOff + i + 2] + lut[nstm[i + 2] & 0xFFFF] * ow[wOff + HL + i + 2];
-            s3 += lut[stm[i + 3] & 0xFFFF] * ow[wOff + i + 3] + lut[nstm[i + 3] & 0xFFFF] * ow[wOff + HL + i + 3];
-            s4 += lut[stm[i + 4] & 0xFFFF] * ow[wOff + i + 4] + lut[nstm[i + 4] & 0xFFFF] * ow[wOff + HL + i + 4];
-            s5 += lut[stm[i + 5] & 0xFFFF] * ow[wOff + i + 5] + lut[nstm[i + 5] & 0xFFFF] * ow[wOff + HL + i + 5];
-            s6 += lut[stm[i + 6] & 0xFFFF] * ow[wOff + i + 6] + lut[nstm[i + 6] & 0xFFFF] * ow[wOff + HL + i + 6];
-            s7 += lut[stm[i + 7] & 0xFFFF] * ow[wOff + i + 7] + lut[nstm[i + 7] & 0xFFFF] * ow[wOff + HL + i + 7];
-        }
-        long scaled = (long) (s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7) + outBias[bucket];
+        int sum = KERNEL.forwardScrelu(stm, nstm, ow, wOff, HL);
+        long scaled = (long) sum + outBias[bucket];
         return (int) ((scaled * SCALE) / (4096L * QB));
     }
 
@@ -395,24 +440,20 @@ public final class Nnue {
                     if (dc == 2 && !da[0] && da[1]) {
                         int rOff = featureIndex(persp, targetBhm, dp[0], ds[0]) * HL;
                         int aOff = featureIndex(persp, targetBhm, dp[1], ds[1]) * HL;
-                        for (int i = 0; i < HL; i++) {
-                            dstAcc[i] = (short) (srcAcc[i] - ftw[rOff + i] + ftw[aOff + i]);
-                        }
+                        KERNEL.subAdd(srcAcc, dstAcc, ftw, rOff, aOff, HL);
                     } else if (dc == 3 && !da[0] && !da[1] && da[2]) {
                         int r0Off = featureIndex(persp, targetBhm, dp[0], ds[0]) * HL;
                         int r1Off = featureIndex(persp, targetBhm, dp[1], ds[1]) * HL;
                         int aOff = featureIndex(persp, targetBhm, dp[2], ds[2]) * HL;
-                        for (int i = 0; i < HL; i++) {
-                            dstAcc[i] = (short) (srcAcc[i] - ftw[r0Off + i] - ftw[r1Off + i] + ftw[aOff + i]);
-                        }
+                        KERNEL.subSubAdd(srcAcc, dstAcc, ftw, r0Off, r1Off, aOff, HL);
                     } else {
                         System.arraycopy(srcAcc, 0, dstAcc, 0, HL);
                         for (int d = 0; d < dc; d++) {
                             int base = featureIndex(persp, targetBhm, dp[d], ds[d]) * HL;
                             if (da[d]) {
-                                for (int i = 0; i < HL; i++) dstAcc[i] += ftw[base + i];
+                                KERNEL.addRow(dstAcc, ftw, base, HL);
                             } else {
-                                for (int i = 0; i < HL; i++) dstAcc[i] -= ftw[base + i];
+                                KERNEL.subRow(dstAcc, ftw, base, HL);
                             }
                         }
                     }
@@ -437,14 +478,14 @@ public final class Nnue {
                     while (rem != 0L) {
                         int sq = Long.numberOfTrailingZeros(rem);
                         int base = featureIndex(persp, targetBhm, piece, sq) * HL;
-                        for (int i = 0; i < HL; i++) fAcc[i] -= ftw[base + i];
+                        KERNEL.subRow(fAcc, ftw, base, HL);
                         rem &= rem - 1;
                     }
                     long add = curBB & ~prevBB;
                     while (add != 0L) {
                         int sq = Long.numberOfTrailingZeros(add);
                         int base = featureIndex(persp, targetBhm, piece, sq) * HL;
-                        for (int i = 0; i < HL; i++) fAcc[i] += ftw[base + i];
+                        KERNEL.addRow(fAcc, ftw, base, HL);
                         add &= add - 1;
                     }
                     fBB[idx] = curBB;

@@ -28,7 +28,7 @@ public class Uci {
             if (line.equals("uci")) {
                 System.out.println("id name " + ENGINE_NAME);
                 System.out.println("id author " + ENGINE_AUTHOR);
-                System.out.println("option name Hash type spin default 64 min 1 max 1024");
+                System.out.println("option name Hash type spin default 64 min 1 max 2048");
                 System.out.println("option name Threads type spin default 1 min 1 max 16");
                 System.out.println("option name EvalFile type string default chess_v3.nnue");
                 System.out.println("option name UseNNUE type check default true");

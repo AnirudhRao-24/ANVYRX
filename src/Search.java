@@ -29,22 +29,31 @@ public class Search {
     private static final int MP_DONE = 9;
 
     private static final int[] SEE_VALUES = {0, 100, 320, 330, 500, 900, 20000};
+    private static final int LMR_SCALE = 1024;
     private static final int[][] LMR_TABLE = new int[64][64];
 
     static int tuneAspDelta = 19;
-    static int tuneRfpMult = 65;
-    static int tuneRazorMult = 202;
-    static int tuneNmpDiv = 229;
-    static int tuneProbCutMargin = 183;
-    static int tuneProbCutImp = 73;
-    static int tuneFutBase = 52;
-    static int tuneFutMult = 66;
-    static int tuneHistPruneMult = 1609;
-    static int tuneSeeCapMult = 54;
-    static int tuneSeeQuietMult = 51;
-    static int tuneLmrBase = 63;
-    static int tuneLmrDiv = 236;
-    static int tuneHistLmrDiv = 8060;
+    static int tuneRfpMult = 95;
+    static int tuneRazorMult = 198;
+    static int tuneNmpBase = 4;
+    static int tuneNmpDiv = 234;
+    static int tuneProbCutMargin = 165;
+    static int tuneProbCutImp = 60;
+    static int tuneFutBase = 48;
+    static int tuneFutMult = 74;
+    static int tuneHistPruneMult = 2308;
+    static int tuneSeeCapMult = 30;
+    static int tuneSeeQuietMult = 38;
+    static int tuneLmrBase = 70;
+    static int tuneLmrDiv = 245;
+    static int tuneHistLmrDiv = 6512;
+    static int tuneDoubleExt = 27;
+    static int tuneLmrCut = 736;
+    static int tuneLmrTtpv = 914;
+    static int tuneLmrImp = 655;
+    static int tuneLmrDeeper = 47;
+    static int tuneMatBase = 791;
+    static int tuneMatRange = 135;
 
     static {
         recomputeLmrTable();
@@ -55,7 +64,7 @@ public class Search {
         double div = Math.max(50, tuneLmrDiv) / 100.0;
         for (int d = 1; d < 64; d++) {
             for (int m = 1; m < 64; m++) {
-                LMR_TABLE[d][m] = (int) (base + Math.log(d) * Math.log(m) / div);
+                LMR_TABLE[d][m] = (int) Math.round((base + Math.log(d) * Math.log(m) / div) * LMR_SCALE);
             }
         }
     }
@@ -65,6 +74,7 @@ public class Search {
             case "tuneaspdelta": tuneAspDelta = val; break;
             case "tunerfpmult": tuneRfpMult = val; break;
             case "tunerazormult": tuneRazorMult = val; break;
+            case "tunenmpbase": tuneNmpBase = Math.max(1, val); break;
             case "tunenmpdiv": tuneNmpDiv = Math.max(20, val); break;
             case "tuneprobcutmargin": tuneProbCutMargin = val; break;
             case "tuneprobcutimp": tuneProbCutImp = val; break;
@@ -76,6 +86,13 @@ public class Search {
             case "tunelmrbase": tuneLmrBase = val; recomputeLmrTable(); break;
             case "tunelmrdiv": tuneLmrDiv = Math.max(50, val); recomputeLmrTable(); break;
             case "tunehistlmrdiv": tuneHistLmrDiv = Math.max(512, val); break;
+            case "tunedoubleext": tuneDoubleExt = val; break;
+            case "tunelmrcut": tuneLmrCut = val; break;
+            case "tunelmrttpv": tuneLmrTtpv = val; break;
+            case "tunelmrimp": tuneLmrImp = val; break;
+            case "tunelmrdeeper": tuneLmrDeeper = val; break;
+            case "tunematbase": tuneMatBase = val; break;
+            case "tunematrange": tuneMatRange = val; break;
         }
     }
 
@@ -125,7 +142,7 @@ public class Search {
     }
 
     public static synchronized void resizeHash(int sizeMb) {
-        hashMb = Math.max(1, Math.min(1024, sizeMb));
+        hashMb = Math.max(1, Math.min(2048, sizeMb));
         if (tt != null) {
             tt.resize(hashMb);
         }
@@ -244,6 +261,7 @@ public class Search {
         final int[] mpKiller2 = new int[MAX_DEPTH + 4];
         final int[] mpCm = new int[MAX_DEPTH + 4];
         final boolean[] mpCapsOnly = new boolean[MAX_DEPTH + 4];
+        final boolean[] mpLastBadCap = new boolean[MAX_DEPTH + 4];
 
         final int[][] killers = new int[MAX_DEPTH + 4][2];
         final int[][][] history = new int[2][64][64];
@@ -253,11 +271,14 @@ public class Search {
 
         final int[][] pawnCorr = new int[2][CORR_SIZE];
         final int[][][] nonPawnCorr = new int[2][2][CORR_SIZE];
+        final int[][][] contCorr = new int[2][13][64];
 
         final int[] evalStack = new int[MAX_DEPTH + 4];
         final int[] moveStack = new int[MAX_DEPTH + 4];
         final int[] pieceStack = new int[MAX_DEPTH + 4];
         final int[] excludedStack = new int[MAX_DEPTH + 4];
+        final int[] doubleExtStack = new int[MAX_DEPTH + 4];
+        final int[] seeGain = new int[32];
 
         final int[][] pvTable = new int[MAX_DEPTH + 4][MAX_DEPTH + 4];
         final int[] pvLength = new int[MAX_DEPTH + 4];
@@ -284,6 +305,11 @@ public class Search {
                     pawnCorr[s][i] = 0;
                     nonPawnCorr[s][0][i] = 0;
                     nonPawnCorr[s][1][i] = 0;
+                }
+                for (int p = 0; p < 13; p++) {
+                    for (int sq = 0; sq < 64; sq++) {
+                        contCorr[s][p][sq] = 0;
+                    }
                 }
             }
             for (int a = 0; a < 13; a++) {
@@ -317,6 +343,7 @@ public class Search {
                 moveStack[p] = Move.NONE;
                 pieceStack[p] = 6;
                 excludedStack[p] = Move.NONE;
+                doubleExtStack[p] = 0;
             }
             for (int s = 0; s < 2; s++) {
                 for (int f = 0; f < 64; f++) {
@@ -523,11 +550,11 @@ public class Search {
                 MoveGenerator.makeMove(board, move);
                 int score;
                 if (i == 0) {
-                    score = -negamax(depth - 1, -beta, -alpha, 1, true);
+                    score = -negamax(depth - 1, -beta, -alpha, 1, true, false);
                 } else {
-                    score = -negamax(depth - 1, -alpha - 1, -alpha, 1, false);
+                    score = -negamax(depth - 1, -alpha - 1, -alpha, 1, false, true);
                     if (!shouldReturnAborted() && score > alpha && score < beta) {
-                        score = -negamax(depth - 1, -beta, -alpha, 1, true);
+                        score = -negamax(depth - 1, -beta, -alpha, 1, true, false);
                     }
                 }
                 MoveGenerator.unmakeMove(board, move);
@@ -552,7 +579,7 @@ public class Search {
 
             int bound = (bestScore >= beta) ? TranspositionTable.BOUND_LOWER
                     : (bestScore > origAlpha ? TranspositionTable.BOUND_EXACT : TranspositionTable.BOUND_UPPER);
-            tt.store(board.zobristKey, bestMove, bestScore, depth, bound, 0);
+            tt.store(board.zobristKey, bestMove, bestScore, depth, bound, 0, true);
             return bestScore;
         }
 
@@ -572,7 +599,7 @@ public class Search {
             }
         }
 
-        private int negamax(int depth, int alpha, int beta, int ply, boolean isPv) {
+        private int negamax(int depth, int alpha, int beta, int ply, boolean isPv, boolean cutNode) {
             if (ply < MAX_DEPTH) {
                 pvLength[ply] = ply;
             }
@@ -582,7 +609,7 @@ public class Search {
             }
 
             if (ply >= MAX_DEPTH) {
-                return correctStaticEval(board.whiteToMove ? 1 : 0, evalStatic(ply));
+                return correctStaticEval(board.whiteToMove ? 1 : 0, ply, evalStatic(ply));
             }
 
             if (board.isRepetition() || board.halfMoveClock >= 100) {
@@ -591,7 +618,7 @@ public class Search {
 
             boolean inCheck = MoveGenerator.isKingInCheck(board, board.whiteToMove);
             if (depth <= 0 && !inCheck) {
-                return quiescence(alpha, beta, ply);
+                return quiescence(alpha, beta, ply, isPv);
             }
 
             int effectiveDepth = depth + (inCheck ? 1 : 0);
@@ -606,12 +633,14 @@ public class Search {
             int ttDepth = 0;
             int ttBound = TranspositionTable.BOUND_NONE;
             long ttData = (excludedMove == Move.NONE) ? tt.probe(board.zobristKey) : 0L;
+            boolean ttPv = isPv;
 
             if (ttData != 0L) {
                 ttMove = TranspositionTable.unpackMove(ttData);
                 ttScore = TranspositionTable.unpackScore(ttData, ply);
                 ttDepth = TranspositionTable.unpackDepth(ttData);
                 ttBound = TranspositionTable.unpackBound(ttData);
+                ttPv = ttPv || TranspositionTable.unpackPv(ttData);
 
                 if (!isPv && ttDepth >= effectiveDepth) {
                     if (ttBound == TranspositionTable.BOUND_EXACT) {
@@ -628,7 +657,7 @@ public class Search {
 
             int sideIdx = board.whiteToMove ? 1 : 0;
             int rawEval = inCheck ? -INF : evalStatic(ply);
-            int staticEval = inCheck ? -INF : correctStaticEval(sideIdx, rawEval);
+            int staticEval = inCheck ? -INF : correctStaticEval(sideIdx, ply, rawEval);
             evalStack[ply] = staticEval;
             boolean improving = !inCheck && ply >= 2 && evalStack[ply - 2] != -INF && staticEval > evalStack[ply - 2];
 
@@ -643,7 +672,7 @@ public class Search {
             // 2. Razoring
             if (!isPv && !inCheck && excludedMove == Move.NONE && effectiveDepth <= 2) {
                 if (staticEval + tuneRazorMult * effectiveDepth <= alpha) {
-                    int qScore = quiescence(alpha, beta, ply);
+                    int qScore = quiescence(alpha, beta, ply, false);
                     if (shouldReturnAborted()) return 0;
                     if (qScore <= alpha) {
                         return qScore;
@@ -654,18 +683,28 @@ public class Search {
             // 3. Null-Move Pruning (NMP)
             if (!isPv && !inCheck && excludedMove == Move.NONE
                     && effectiveDepth >= 3 && staticEval >= beta && board.nonPawnCount[sideIdx] > 0) {
-                int r = 3 + effectiveDepth / 5 + Math.min(3, (staticEval - beta) / tuneNmpDiv);
+                int r = tuneNmpBase + effectiveDepth / 5 + Math.min(3, (staticEval - beta) / tuneNmpDiv);
+                int nDepth = Math.max(0, effectiveDepth - 1 - r);
                 moveStack[ply] = Move.NONE;
                 pieceStack[ply] = 6;
+                doubleExtStack[ply + 1] = doubleExtStack[ply];
                 if (useNnue && Nnue.isLoaded()) {
                     nnue.pushNull(ply + 1);
                 }
                 MoveGenerator.makeNullMove(board);
-                int nullScore = -negamax(Math.max(0, effectiveDepth - 1 - r), -beta, -beta + 1, ply + 1, false);
+                int nullScore = -negamax(nDepth, -beta, -beta + 1, ply + 1, false, !cutNode);
                 MoveGenerator.unmakeNullMove(board);
                 if (shouldReturnAborted()) return 0;
                 if (nullScore >= beta) {
-                    return (nullScore >= MATE_THRESHOLD) ? beta : nullScore;
+                    if (effectiveDepth >= 14 && board.nonPawnCount[sideIdx] <= 2) {
+                        int verScore = negamax(nDepth, beta - 1, beta, ply, false, false);
+                        if (shouldReturnAborted()) return 0;
+                        if (verScore >= beta) {
+                            return (verScore >= MATE_THRESHOLD) ? beta : verScore;
+                        }
+                    } else {
+                        return (nullScore >= MATE_THRESHOLD) ? beta : nullScore;
+                    }
                 }
             }
 
@@ -687,7 +726,7 @@ public class Search {
                     for (int i = 0; i < pcCount; i++) {
                         pickBestMove(pcMoves, pcScores, i, pcCount);
                         int m = pcMoves[i];
-                        if (see(board, m) < pcSeeMin) {
+                        if (seeWorker(m) < pcSeeMin) {
                             continue;
                         }
                         int movedIdx = board.squares[Move.from(m)] + 6;
@@ -701,14 +740,15 @@ public class Search {
                         }
                         moveStack[ply] = m;
                         pieceStack[ply] = movedIdx;
-                        int pcScore = -quiescence(-probBeta, -probBeta + 1, ply + 1);
+                        doubleExtStack[ply + 1] = doubleExtStack[ply];
+                        int pcScore = -quiescence(-probBeta, -probBeta + 1, ply + 1, false);
                         if (!shouldReturnAborted() && pcScore >= probBeta) {
-                            pcScore = -negamax(effectiveDepth - 4, -probBeta, -probBeta + 1, ply + 1, false);
+                            pcScore = -negamax(effectiveDepth - 4, -probBeta, -probBeta + 1, ply + 1, false, !cutNode);
                         }
                         MoveGenerator.unmakeMove(board, m);
                         if (shouldReturnAborted()) return 0;
                         if (pcScore >= probBeta) {
-                            tt.store(board.zobristKey, m, pcScore, effectiveDepth - 3, TranspositionTable.BOUND_LOWER, ply);
+                            tt.store(board.zobristKey, m, pcScore, effectiveDepth - 3, TranspositionTable.BOUND_LOWER, ply, ttPv);
                             return pcScore;
                         }
                     }
@@ -740,6 +780,7 @@ public class Search {
                 }
 
                 boolean isTactical = Move.isTactical(move);
+                boolean isBadCap = mpLastBadCap[ply];
 
                 // Pre-make pruning (LMP, Futility, History pruning, SEE pruning)
                 if (!isPv && !inCheck && legalMoves > 0 && bestScore > -MATE_THRESHOLD) {
@@ -748,17 +789,17 @@ public class Search {
                         if (effectiveDepth <= 6 && quietMovesSeen >= lmpLimit) {
                             continue;
                         }
-                        if (effectiveDepth <= 5 && staticEval + tuneFutBase + tuneFutMult * effectiveDepth <= alpha) {
+                        int qHist = getQuietHistory(sideIdx, ply, move);
+                        if (effectiveDepth <= 5 && staticEval + tuneFutBase + tuneFutMult * effectiveDepth + qHist / 64 <= alpha) {
                             continue;
                         }
-                        int qHist = getQuietHistory(sideIdx, ply, move);
                         if (effectiveDepth <= 3 && qHist < -tuneHistPruneMult * effectiveDepth) {
                             continue;
                         }
                     }
                     if (effectiveDepth <= 6) {
                         int seeThresh = isTactical ? (-tuneSeeCapMult * effectiveDepth) : (-tuneSeeQuietMult * effectiveDepth);
-                        if (see(board, move) < seeThresh) {
+                        if (seeWorker(move) < seeThresh) {
                             continue;
                         }
                     }
@@ -776,13 +817,13 @@ public class Search {
                     int sBeta = ttScore - 2 * effectiveDepth;
                     int sDepth = (effectiveDepth - 1) / 2;
                     excludedStack[ply] = move;
-                    int sScore = negamax(sDepth, sBeta - 1, sBeta, ply, false);
+                    int sScore = negamax(sDepth, sBeta - 1, sBeta, ply, false, cutNode);
                     excludedStack[ply] = Move.NONE;
                     if (shouldReturnAborted()) return 0;
 
                     if (sScore < sBeta) {
                         extension = 1;
-                        if (!isPv && sScore < sBeta - 25 && ply < MAX_DEPTH - 8) {
+                        if (!isPv && doubleExtStack[ply] < 5 && sScore < sBeta - tuneDoubleExt && ply < MAX_DEPTH - 8) {
                             extension = 2;
                         }
                     } else if (sBeta >= beta) {
@@ -811,31 +852,39 @@ public class Search {
 
                 moveStack[ply] = move;
                 pieceStack[ply] = movedPieceIdx;
+                doubleExtStack[ply + 1] = doubleExtStack[ply] + (extension == 2 ? 1 : 0);
 
                 int newDepth = Math.max(0, effectiveDepth - 1 + extension);
                 int score;
                 boolean givesCheck = MoveGenerator.isKingInCheck(board, !side);
 
                 if (legalMoves == 1) {
-                    score = -negamax(newDepth, -beta, -alpha, ply + 1, isPv);
+                    score = -negamax(newDepth, -beta, -alpha, ply + 1, isPv, isPv ? false : !cutNode);
                 } else {
                     int reduction = 0;
-                    if (effectiveDepth >= 3 && legalMoves >= 3 && !isTactical && !inCheck) {
-                        reduction = LMR_TABLE[Math.min(63, effectiveDepth)][Math.min(63, legalMoves)];
-                        if (!isPv) reduction++;
-                        if (!improving) reduction++;
-                        if (givesCheck) reduction--;
-                        if (move == killers[ply][0] || move == killers[ply][1]) reduction--;
-                        reduction -= getQuietHistory(sideIdx, ply, move) / tuneHistLmrDiv;
-                        reduction = Math.max(0, Math.min(newDepth - 1, reduction));
+                    if (effectiveDepth >= 3 && legalMoves >= 3 && !inCheck) {
+                        if (!isTactical) {
+                            int r = LMR_TABLE[Math.min(63, effectiveDepth)][Math.min(63, legalMoves)];
+                            if (!isPv) r += LMR_SCALE;
+                            if (!improving) r += tuneLmrImp;
+                            if (cutNode) r += tuneLmrCut;
+                            if (ttPv) r -= tuneLmrTtpv;
+                            if (givesCheck) r -= 800;
+                            if (move == killers[ply][0] || move == killers[ply][1]) r -= 700;
+                            r -= (getQuietHistory(sideIdx, ply, move) * LMR_SCALE) / tuneHistLmrDiv;
+                            reduction = Math.max(0, Math.min(newDepth - 1, (r + (LMR_SCALE / 2)) >> 10));
+                        } else if (isBadCap && !isPv && !givesCheck && effectiveDepth >= 4) {
+                            reduction = 1;
+                        }
                     }
 
-                    score = -negamax(newDepth - reduction, -alpha - 1, -alpha, ply + 1, false);
+                    score = -negamax(newDepth - reduction, -alpha - 1, -alpha, ply + 1, false, true);
                     if (!shouldReturnAborted() && reduction > 0 && score > alpha) {
-                        score = -negamax(newDepth, -alpha - 1, -alpha, ply + 1, false);
+                        int reDepth = newDepth + ((score > bestScore + tuneLmrDeeper && newDepth < effectiveDepth - 1) ? 1 : 0);
+                        score = -negamax(reDepth, -alpha - 1, -alpha, ply + 1, false, !cutNode);
                     }
                     if (isPv && !shouldReturnAborted() && score > alpha && score < beta) {
-                        score = -negamax(newDepth, -beta, -alpha, ply + 1, true);
+                        score = -negamax(newDepth, -beta, -alpha, ply + 1, true, false);
                     }
                 }
 
@@ -885,7 +934,7 @@ public class Search {
             if (excludedMove == Move.NONE) {
                 int bound = (bestScore >= beta) ? TranspositionTable.BOUND_LOWER
                         : (bestScore > origAlpha ? TranspositionTable.BOUND_EXACT : TranspositionTable.BOUND_UPPER);
-                tt.store(board.zobristKey, bestMove, bestScore, effectiveDepth, bound, ply);
+                tt.store(board.zobristKey, bestMove, bestScore, effectiveDepth, bound, ply, ttPv);
 
                 if (!inCheck
                         && Math.abs(bestScore) < MATE_THRESHOLD - 100
@@ -893,13 +942,13 @@ public class Search {
                         && (bound == TranspositionTable.BOUND_EXACT
                                 || (bound == TranspositionTable.BOUND_LOWER && bestScore > staticEval)
                                 || (bound == TranspositionTable.BOUND_UPPER && bestScore < staticEval))) {
-                    updateCorrHist(sideIdx, effectiveDepth, bestScore - staticEval);
+                    updateCorrHist(sideIdx, ply, effectiveDepth, bestScore - staticEval);
                 }
             }
             return bestScore;
         }
 
-        private int quiescence(int alpha, int beta, int ply) {
+        private int quiescence(int alpha, int beta, int ply, boolean isPv) {
             nodes++;
             if (checkStop()) {
                 return 0;
@@ -910,18 +959,40 @@ public class Search {
             }
 
             if (ply >= MAX_DEPTH) {
-                return correctStaticEval(board.whiteToMove ? 1 : 0, evalStatic(ply));
+                return correctStaticEval(board.whiteToMove ? 1 : 0, ply, evalStatic(ply));
             }
 
             boolean inCheck = MoveGenerator.isKingInCheck(board, board.whiteToMove);
+            long ttData = tt.probe(board.zobristKey);
+            int ttMove = Move.NONE;
+            boolean ttPv = isPv;
+            if (ttData != 0L) {
+                ttMove = TranspositionTable.unpackMove(ttData);
+                int ttScore = TranspositionTable.unpackScore(ttData, ply);
+                int ttBound = TranspositionTable.unpackBound(ttData);
+                ttPv = ttPv || TranspositionTable.unpackPv(ttData);
+                if (!isPv) {
+                    if (ttBound == TranspositionTable.BOUND_EXACT) {
+                        return ttScore;
+                    }
+                    if (ttBound == TranspositionTable.BOUND_LOWER && ttScore >= beta) {
+                        return ttScore;
+                    }
+                    if (ttBound == TranspositionTable.BOUND_UPPER && ttScore <= alpha) {
+                        return ttScore;
+                    }
+                }
+            }
+
             int sideIdx = board.whiteToMove ? 1 : 0;
             int standPat = 0;
             int bestScore;
+            int origAlpha = alpha;
 
             if (inCheck) {
                 bestScore = -INF;
             } else {
-                standPat = correctStaticEval(sideIdx, evalStatic(ply));
+                standPat = correctStaticEval(sideIdx, ply, evalStatic(ply));
                 if (standPat >= beta) {
                     return standPat;
                 }
@@ -931,10 +1002,11 @@ public class Search {
                 bestScore = standPat;
             }
 
-            initMovePicker(ply, Move.NONE, !inCheck);
+            initMovePicker(ply, ttMove, !inCheck);
 
             boolean side = board.whiteToMove;
             int legalMoves = 0;
+            int bestMove = Move.NONE;
 
             while (true) {
                 int move = nextMove(ply, !inCheck);
@@ -948,7 +1020,7 @@ public class Search {
                     if (standPat + gain + 200 < alpha) {
                         continue;
                     }
-                    if (see(board, move) < 0) {
+                    if (seeWorker(move) < 0) {
                         continue;
                     }
                 }
@@ -962,8 +1034,10 @@ public class Search {
                     continue;
                 }
                 legalMoves++;
+                moveStack[ply] = move;
+                pieceStack[ply] = board.squares[Move.from(move)] + 6;
 
-                int score = -quiescence(-beta, -alpha, ply + 1);
+                int score = -quiescence(-beta, -alpha, ply + 1, isPv);
                 MoveGenerator.unmakeMove(board, move);
 
                 if (shouldReturnAborted()) {
@@ -972,6 +1046,7 @@ public class Search {
 
                 if (score > bestScore) {
                     bestScore = score;
+                    bestMove = move;
                     if (score > alpha) {
                         alpha = score;
                         if (alpha >= beta) {
@@ -984,6 +1059,9 @@ public class Search {
             if (inCheck && legalMoves == 0) {
                 return -MATE_SCORE + ply;
             }
+            int bound = (bestScore >= beta) ? TranspositionTable.BOUND_LOWER
+                    : (bestScore > origAlpha ? TranspositionTable.BOUND_EXACT : TranspositionTable.BOUND_UPPER);
+            tt.store(board.zobristKey, bestMove, bestScore, 0, bound, ply, ttPv);
             return bestScore;
         }
 
@@ -1007,6 +1085,7 @@ public class Search {
                 mpCm[ply] = Move.NONE;
             }
             mpStage[ply] = MP_TT;
+            mpLastBadCap[ply] = false;
         }
 
         private void initMovePickerAfterTt(int ply, int ttMove) {
@@ -1022,6 +1101,7 @@ public class Search {
         private int nextMove(int ply, boolean capturesOnly) {
             int[] moves = moveBuffers[ply];
             int[] scores = scoreBuffers[ply];
+            mpLastBadCap[ply] = false;
 
             while (true) {
                 switch (mpStage[ply]) {
@@ -1046,7 +1126,7 @@ public class Search {
                                 continue;
                             }
                             int capScore = scoreCaptureMove(m);
-                            if (Move.promo(m) != 0 || see(board, m) >= 0) {
+                            if (Move.promo(m) != 0 || seeWorker(m) >= 0) {
                                 moves[goodCount] = m;
                                 scores[goodCount] = GOOD_CAP_BASE + capScore;
                                 goodCount++;
@@ -1130,6 +1210,7 @@ public class Search {
                         if (mpBadIdx[ply] < mpBadCount[ply]) {
                             int idx = mpBadIdx[ply]++;
                             pickBestMove(badCapMoves[ply], badCapScores[ply], idx, mpBadCount[ply]);
+                            mpLastBadCap[ply] = true;
                             return badCapMoves[ply][idx];
                         }
                         mpStage[ply] = MP_DONE;
@@ -1170,6 +1251,9 @@ public class Search {
             }
             if (ply > 1 && moveStack[ply - 2] != Move.NONE) {
                 h += contHist[pieceStack[ply - 2]][Move.to(moveStack[ply - 2])][curPieceIdx][to];
+            }
+            if (ply > 2 && moveStack[ply - 3] != Move.NONE) {
+                h += contHist[pieceStack[ply - 3]][Move.to(moveStack[ply - 3])][curPieceIdx][to] / 2;
             }
             if (ply > 3 && moveStack[ply - 4] != Move.NONE) {
                 h += contHist[pieceStack[ply - 4]][Move.to(moveStack[ply - 4])][curPieceIdx][to] / 2;
@@ -1217,6 +1301,12 @@ public class Search {
                 int ch2 = contHist[p2][t2][curPieceIdx][to];
                 contHist[p2][t2][curPieceIdx][to] = ch2 + delta - ch2 * Math.abs(delta) / MAX_HISTORY;
             }
+            if (ply > 2 && moveStack[ply - 3] != Move.NONE) {
+                int p3 = pieceStack[ply - 3];
+                int t3 = Move.to(moveStack[ply - 3]);
+                int ch3 = contHist[p3][t3][curPieceIdx][to];
+                contHist[p3][t3][curPieceIdx][to] = ch3 + delta / 2 - ch3 * Math.abs(delta / 2) / MAX_HISTORY;
+            }
             if (ply > 3 && moveStack[ply - 4] != Move.NONE) {
                 int p4 = pieceStack[ply - 4];
                 int t4 = Move.to(moveStack[ply - 4]);
@@ -1243,20 +1333,36 @@ public class Search {
         }
 
         private int evalStatic(int ply) {
-            return (useNnue && Nnue.isLoaded()) ? nnue.evaluate(board, ply) : Evaluator.evaluate(board);
+            if (useNnue && Nnue.isLoaded()) {
+                int val = nnue.evaluate(board, ply);
+                int npm = Long.bitCount(board.pieceBB[Board.WN + 6] | board.pieceBB[Board.BN + 6]) * 320
+                        + Long.bitCount(board.pieceBB[Board.WB + 6] | board.pieceBB[Board.BB + 6]) * 330
+                        + Long.bitCount(board.pieceBB[Board.WR + 6] | board.pieceBB[Board.BR + 6]) * 500
+                        + Long.bitCount(board.pieceBB[Board.WQ + 6] | board.pieceBB[Board.BQ + 6]) * 900;
+                int matScale = tuneMatBase + (Math.min(6400, npm) * tuneMatRange) / 6400;
+                val = (val * matScale) >> 10;
+                if (board.halfMoveClock >= 20) {
+                    val = (val * (200 - board.halfMoveClock)) / 200;
+                }
+                return val;
+            }
+            return Evaluator.evaluate(board);
         }
 
-        private int correctStaticEval(int side, int rawEval) {
+        private int correctStaticEval(int side, int ply, int rawEval) {
             int corr = pawnCorr[side][(int) (board.pawnKey & CORR_MASK)]
                     + nonPawnCorr[side][0][(int) (board.nonPawnKey[0] & CORR_MASK)]
                     + nonPawnCorr[side][1][(int) (board.nonPawnKey[1] & CORR_MASK)];
+            if (ply > 0 && moveStack[ply - 1] != Move.NONE) {
+                corr += contCorr[side][pieceStack[ply - 1]][Move.to(moveStack[ply - 1])];
+            }
             int adjusted = rawEval + (corr >> 8);
             if (adjusted >= MATE_THRESHOLD) return MATE_THRESHOLD - 1;
             if (adjusted <= -MATE_THRESHOLD) return -MATE_THRESHOLD + 1;
             return adjusted;
         }
 
-        private void updateCorrHist(int side, int depth, int diff) {
+        private void updateCorrHist(int side, int ply, int depth, int diff) {
             int scaled = Math.max(-256, Math.min(256, diff)) * 64;
             int weight = Math.min(depth + 1, 16);
 
@@ -1268,6 +1374,16 @@ public class Search {
 
             int np1 = (int) (board.nonPawnKey[1] & CORR_MASK);
             nonPawnCorr[side][1][np1] = clampCorr((nonPawnCorr[side][1][np1] * (256 - weight) + scaled * weight) / 256);
+
+            if (ply > 0 && moveStack[ply - 1] != Move.NONE) {
+                int pp = pieceStack[ply - 1];
+                int pt = Move.to(moveStack[ply - 1]);
+                contCorr[side][pp][pt] = clampCorr((contCorr[side][pp][pt] * (256 - weight) + scaled * weight) / 256);
+            }
+        }
+
+        private int seeWorker(int move) {
+            return seeWithBuf(board, move, seeGain);
         }
 
         private static int clampCorr(int v) {
@@ -1337,12 +1453,15 @@ public class Search {
     }
 
     public static int see(Board board, int move) {
+        return seeWithBuf(board, move, new int[32]);
+    }
+
+    private static int seeWithBuf(Board board, int move, int[] gain) {
         int from = Move.from(move);
         int to = Move.to(move);
         int promo = Move.promo(move);
         boolean isEp = Move.isEnPassant(move);
 
-        int[] gain = new int[32];
         int d = 0;
 
         int nextVictim = promo != 0 ? promo : Math.abs(board.squares[from]);
