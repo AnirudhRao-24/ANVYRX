@@ -326,6 +326,8 @@ public final class Nnue {
 
         private final short[][][][] finnyAcc = new short[2][KB][2][HL];
         private final long[][][][] finnyBB = new long[2][KB][2][12];
+        private final int[] finnySubOffs = new int[32];
+        private final int[] finnyAddOffs = new int[32];
         private int lastNetGen = -1;
 
         public void reset(Board board) {
@@ -500,6 +502,8 @@ public final class Nnue {
             long[] fBB = finnyBB[persp][bucket][hmBit];
             short[] ftw = ftWeight;
 
+            int subCount = 0;
+            int addCount = 0;
             int idx = 0;
             for (int piece = -6; piece <= 6; piece++) {
                 if (piece == 0) continue;
@@ -509,20 +513,37 @@ public final class Nnue {
                     long rem = prevBB & ~curBB;
                     while (rem != 0L) {
                         int sq = Long.numberOfTrailingZeros(rem);
-                        int base = featureIndex(persp, targetBhm, piece, sq) * HL;
-                        KERNEL.subRow(fAcc, ftw, base, HL);
+                        finnySubOffs[subCount++] = featureIndex(persp, targetBhm, piece, sq) * HL;
                         rem &= rem - 1;
                     }
                     long add = curBB & ~prevBB;
                     while (add != 0L) {
                         int sq = Long.numberOfTrailingZeros(add);
-                        int base = featureIndex(persp, targetBhm, piece, sq) * HL;
-                        KERNEL.addRow(fAcc, ftw, base, HL);
+                        finnyAddOffs[addCount++] = featureIndex(persp, targetBhm, piece, sq) * HL;
                         add &= add - 1;
                     }
                     fBB[idx] = curBB;
                 }
                 idx++;
+            }
+
+            int si = 0;
+            int ai = 0;
+            while (si + 2 <= subCount && ai < addCount) {
+                KERNEL.subSubAdd(fAcc, fAcc, ftw, finnySubOffs[si], finnySubOffs[si + 1], finnyAddOffs[ai], HL);
+                si += 2;
+                ai++;
+            }
+            while (si < subCount && ai < addCount) {
+                KERNEL.subAdd(fAcc, fAcc, ftw, finnySubOffs[si], finnyAddOffs[ai], HL);
+                si++;
+                ai++;
+            }
+            while (si < subCount) {
+                KERNEL.subRow(fAcc, ftw, finnySubOffs[si++], HL);
+            }
+            while (ai < addCount) {
+                KERNEL.addRow(fAcc, ftw, finnyAddOffs[ai++], HL);
             }
 
             System.arraycopy(fAcc, 0, acc[ply][persp], 0, HL);

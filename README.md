@@ -1,12 +1,12 @@
 <div align="center">
   <img src="assets/logo.png" alt="Chess v3 Logo" width="140" />
   <h1>Chess v3</h1>
-  <p><strong>A 64-bit bitboard + AVX-512/AVX2 SIMD NNUE Java UCI chess engine — rated 3,583.2 ± 60.6 CCRL Blitz Elo (+141.8 Elo over v3.1 / +368 Elo over v3.0).</strong></p>
+  <p><strong>A 64-bit bitboard + AVX-512/AVX2 SIMD NNUE Java UCI chess engine — rated 3,519.2 ± 33.2 CCRL Blitz Elo against 3,425–3,632 anchors (+100.5 Elo over v3.2 on strong anchors).</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Language-Java%2017%2B-orange?style=flat-square" alt="Language" />
     <img src="https://img.shields.io/badge/Protocol-UCI-blue?style=flat-square" alt="Protocol" />
     <img src="https://img.shields.io/badge/NNUE-(16%C3%97768%E2%86%921024)%C3%972%20Pairwise%E2%86%928-purple?style=flat-square" alt="NNUE" />
-    <img src="https://img.shields.io/badge/CCRL%20Blitz-3583%20%C2%B1%2061%20Elo-brightgreen?style=flat-square" alt="Rating" />
+    <img src="https://img.shields.io/badge/CCRL%20Blitz-3519%20%C2%B1%2033%20Elo-brightgreen?style=flat-square" alt="Rating" />
     <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="License" />
   </p>
 </div>
@@ -34,23 +34,22 @@
 
 ---
 
-## Verified Playing Strength (`v3.2`)
+## Verified Playing Strength (`v3.3`)
 
-Tested in a **250-game UHO 2024 gauntlet** (`UHO_2024_8mvs_+085_+094.epd`, `10s + 0.1s` increment via `fastchess` and `Ordo`, running with `--add-modules jdk.incubator.vector`) against calibrated 3,138–3,425 CCRL Blitz engines—with **0 crashes, 0 timeouts, and 0 illegal moves**:
+Tested in a **240-game UHO 2024 strong-anchor gauntlet** (`UHO_2024_8mvs_+085_+094.epd`, `10s + 0.1s` increment via `fastchess` and `Ordo`, `Hash=64`, `--add-modules jdk.incubator.vector`) against 3,425–3,632 CCRL Blitz engines—with **0 crashes, 0 timeouts, and 0 illegal moves**:
 
 | Opponent | CCRL Blitz Rating | Chess v3 Score | Opponent Score |
 | :--- | :---: | :---: | :---: |
-| **Weiss 1.3** | 3138 | **75.5 / 83** (91.0%) | 7.5 (9.0%) |
-| **Weiss 2.0** | 3319 | **65.0 / 83** (78.3%) | 18.0 (21.7%) |
-| **Ethereal 12.75** | 3425 | **56.5 / 84** (67.3%) | 27.5 (32.7%) |
+| **Ethereal 12.75** | 3425 | **45.0 / 60** (75.0%) | 15.0 (25.0%) |
+| **Koivisto 7.0** | 3530 | **26.5 / 60** (44.2%) | 33.5 (55.8%) |
+| **Koivisto 8.0** | 3592 | **24.0 / 60** (40.0%) | 36.0 (60.0%) |
+| **Koivisto 9.0** | 3632 | **16.0 / 60** (26.7%) | 44.0 (73.3%) |
 
-* **Overall Anchored Rating (`v3.2`):** **`3,583.2 ± 60.6` CCRL Blitz Elo** (`197.0 / 250`, `78.8%` vs. 3138–3425 field)
-* **Stage 2 Progression (`8s + 0.08s` UHO 2024):**
-  * Bullet `16 KB × 1024` Pairwise NNUE vs. Stage 1 (`v3.1`, `3,441.4`): **`59.5 / 100`** (**`+66.8 ± 48.1` Elo**, `40W - 39D - 21L`, `99.8% LOS`)
-  * 1,920-game Stage 2 SPSA Tuning vs. Untuned Stage 2: **`87.0 / 160`** (**`+30.5 ± 32.6` Elo**, `48W - 78D - 34L`, `96.8% LOS`)
-  * 2-Way Cache-Line TT + `ContCorr2` + Search Fixes vs. Stage 2 SPSA: **`67.5 / 120`** (**`+43.7 ± 42.3` Elo**, `39W - 57D - 24L`, `98.0% LOS`)
-  * 4-Way Cache-Line TT + Blitz Time Management vs. 2-Way Cluster TT: **`64.5 / 120`** (**`+26.1 ± 42.0` Elo**, `34W - 61D - 25L`, `89.0% LOS`)
-* **Previous Stage 1 Baseline (`v3.1`):** **`3,441.4 ± 52.4` CCRL Blitz Elo** (`118.5 / 180` across the same anchors).
+* **Overall Anchored Rating (`v3.3`):** **`3,519.2 ± 33.2` CCRL Blitz Elo** (`111.5 / 240`, `46.5%` vs. 3425–3632 field; avg search depth `14.44` plies vs. `13.30` in `v3.2`)
+* **`v3.3` Progression (`8s + 0.08s` / `10s + 0.1s` UHO 2024):**
+  * Flattened 1D history/correction arrays, incremental `nonPawnMaterial`, exact `seeGe` fix, `skipRemainingQuiets`, batched Finny refreshes & 1,800-game SPSA retuning vs. `v3.2`: **`96.0 / 160`** (**`+70.44 ± 38.10` Elo**, `62W - 68D - 30L`, `99.99% LOS`)
+  * Strong-anchor gauntlet (`240` games, `10+0.1`) vs. `v3.2` (`3,418.7 ± 40.0`, `79.5 / 240`): **`+100.5` Elo** (`111.5 / 240`)
+* **Previous Milestones:** `v3.2` (`3,418.7` strong anchors / `3,474.3` all-6 pool), `v3.1` (`3,441.4`), `v3.0` (`3,215`).
 
 ---
 

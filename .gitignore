@@ -1,5 +1,6 @@
 # Compiled Java bytecode and packaged binaries
 out/
+out_scalar/
 out-*/
 dist/
 *.class

@@ -1,5 +1,6 @@
 public class MoveGenerator {
     private static final int[] CASTLING_MASK = new int[64];
+    private static final int[] NPM_VALUES = {0, 0, 320, 330, 500, 900, 0};
 
     static {
         for (int i = 0; i < 64; i++) {
@@ -404,6 +405,7 @@ public class MoveGenerator {
         board.histCastling[ply] = board.castlingRights;
         board.histEp[ply] = board.epSquare;
         board.histHalfMove[ply] = board.halfMoveClock;
+        board.histNpm[ply] = board.nonPawnMaterial;
 
         int from = Move.from(move);
         int to = Move.to(move);
@@ -445,6 +447,7 @@ public class MoveGenerator {
             board.occ[2] ^= toBit;
             if (capType >= Board.WN && capType <= Board.WQ) {
                 board.nonPawnCount[side ^ 1]--;
+                board.nonPawnMaterial -= NPM_VALUES[capType];
             }
         }
 
@@ -452,6 +455,7 @@ public class MoveGenerator {
         if (promo != 0) {
             placedPiece = board.whiteToMove ? promo : -promo;
             board.nonPawnCount[side]++;
+            board.nonPawnMaterial += NPM_VALUES[promo];
         }
         board.squares[to] = placedPiece;
         board.pieceBB[placedPiece + 6] ^= toBit;
@@ -597,6 +601,7 @@ public class MoveGenerator {
         board.castlingRights = board.histCastling[ply];
         board.epSquare = board.histEp[ply];
         board.halfMoveClock = board.histHalfMove[ply];
+        board.nonPawnMaterial = board.histNpm[ply];
         board.zobristKey = board.histKey[ply];
         board.pawnKey = board.histPawnKey[ply];
         board.nonPawnKey[1] = board.histNonPawnW[ply];
@@ -609,6 +614,7 @@ public class MoveGenerator {
         board.histCastling[ply] = board.castlingRights;
         board.histEp[ply] = board.epSquare;
         board.histHalfMove[ply] = board.halfMoveClock;
+        board.histNpm[ply] = board.nonPawnMaterial;
         board.histCaptured[ply] = Board.EMPTY;
 
         if (board.epSquare != -1) {
@@ -625,6 +631,7 @@ public class MoveGenerator {
         board.whiteToMove = !board.whiteToMove;
         board.epSquare = board.histEp[ply];
         board.halfMoveClock = board.histHalfMove[ply];
+        board.nonPawnMaterial = board.histNpm[ply];
         board.zobristKey = board.histKey[ply];
     }
 

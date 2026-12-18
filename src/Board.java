@@ -17,6 +17,7 @@ public class Board {
     public final long[] occ = new long[3];      // 0 = Black, 1 = White, 2 = All
     public final int[] kingSq = new int[2];     // 0 = Black, 1 = White
     public final int[] nonPawnCount = new int[2];
+    public int nonPawnMaterial = 0;
 
     public boolean whiteToMove = true;
     public int castlingRights = WK_CASTLE | WQ_CASTLE | BK_CASTLE | BQ_CASTLE;
@@ -36,6 +37,7 @@ public class Board {
     public final int[] histEp = new int[MAX_HISTORY];
     public final int[] histHalfMove = new int[MAX_HISTORY];
     public final int[] histCaptured = new int[MAX_HISTORY];
+    public final int[] histNpm = new int[MAX_HISTORY];
 
     public Board() {
         loadFen(START_FEN);
@@ -58,6 +60,7 @@ public class Board {
         kingSq[1] = -1;
         nonPawnCount[0] = 0;
         nonPawnCount[1] = 0;
+        nonPawnMaterial = 0;
         whiteToMove = true;
         castlingRights = 0;
         epSquare = -1;
@@ -99,6 +102,8 @@ public class Board {
                         kingSq[0] = sq;
                     } else if (Math.abs(piece) >= WN && Math.abs(piece) <= WQ) {
                         nonPawnCount[side]++;
+                        int absP = Math.abs(piece);
+                        nonPawnMaterial += (absP == WN ? 320 : absP == WB ? 330 : absP == WR ? 500 : 900);
                     }
                 }
                 col++;
@@ -147,6 +152,7 @@ public class Board {
         clone.kingSq[1] = this.kingSq[1];
         clone.nonPawnCount[0] = this.nonPawnCount[0];
         clone.nonPawnCount[1] = this.nonPawnCount[1];
+        clone.nonPawnMaterial = this.nonPawnMaterial;
         clone.whiteToMove = this.whiteToMove;
         clone.castlingRights = this.castlingRights;
         clone.epSquare = this.epSquare;
@@ -166,6 +172,7 @@ public class Board {
             System.arraycopy(this.histEp, 0, clone.histEp, 0, this.historyPly);
             System.arraycopy(this.histHalfMove, 0, clone.histHalfMove, 0, this.historyPly);
             System.arraycopy(this.histCaptured, 0, clone.histCaptured, 0, this.historyPly);
+            System.arraycopy(this.histNpm, 0, clone.histNpm, 0, this.historyPly);
         }
         return clone;
     }
