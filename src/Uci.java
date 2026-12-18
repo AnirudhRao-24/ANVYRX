@@ -6,7 +6,7 @@ public class Uci {
     private static final String ENGINE_NAME = "Chess v3";
     private static final String ENGINE_AUTHOR = "Anirudh";
     private static final int DEFAULT_DEPTH = 6;
-    private static final long MOVE_OVERHEAD_MS = 35L;
+    private static final long MOVE_OVERHEAD_MS = 50L;
 
     private Board board = new Board();
     private Thread searchThread;
@@ -230,14 +230,14 @@ public class Uci {
             }
 
             long usable = Math.max(10L, remaining - MOVE_OVERHEAD_MS);
-            int divisor = (movestogo > 0) ? Math.min(movestogo, 30) : 25;
+            int divisor = (movestogo > 0) ? Math.min(movestogo, 30) : 20;
             long base = remaining / divisor + (inc * 3L) / 4L;
             if (base < 15L) {
                 base = Math.min(usable, Math.max(10L, remaining / 2L));
             }
 
-            hardLimitMs = Math.min(usable, Math.max(15L, Math.min(remaining / 4L + inc, base * 2L)));
-            softLimitMs = Math.min(hardLimitMs, Math.max(10L, (base * 6L) / 10L));
+            hardLimitMs = Math.min(usable, Math.max(15L, Math.min(remaining / 3L + inc, base * 2L)));
+            softLimitMs = Math.min(hardLimitMs, Math.max(10L, (base * 7L) / 10L));
         } else if (nodes > 0) {
             maxDepth = (depth > 0) ? depth : Search.MAX_DEPTH;
             softLimitMs = Long.MAX_VALUE / 4;

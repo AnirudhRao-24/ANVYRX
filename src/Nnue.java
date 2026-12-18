@@ -7,15 +7,15 @@ import java.io.InputStream;
 import java.util.Arrays;
 
 public final class Nnue {
-    public static final int KB = 1;
-    public static final int HL = 512;
+    public static final int KB = 16;
+    public static final int HL = 1024;
     public static final int OB = 8;
-    public static final int INPUT_SIZE = KB * 768; // 768
-    public static final int QA = 256;
+    public static final int INPUT_SIZE = KB * 768; // 12288
+    public static final int QA = 255;
     public static final int QB = 64;
     public static final int SCALE = 400;
+    public static final long PAIRWISE_DENOM = (long) QA * QA * QB; // 4,161,600
 
-    private static final int[] SCRELU_LUT = new int[65536];
     private static final NnueKernel KERNEL = createKernel();
 
     private static NnueKernel createKernel() {
@@ -59,19 +59,38 @@ public final class Nnue {
 
         @Override
         public int forwardScrelu(short[] stm, short[] nstm, short[] ow, int wOff, int len) {
-            int s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
-            int[] lut = SCRELU_LUT;
-            for (int i = 0; i < len; i += 8) {
-                s0 += lut[stm[i] & 0xFFFF] * ow[wOff + i]         + lut[nstm[i] & 0xFFFF] * ow[wOff + len + i];
-                s1 += lut[stm[i + 1] & 0xFFFF] * ow[wOff + i + 1] + lut[nstm[i + 1] & 0xFFFF] * ow[wOff + len + i + 1];
-                s2 += lut[stm[i + 2] & 0xFFFF] * ow[wOff + i + 2] + lut[nstm[i + 2] & 0xFFFF] * ow[wOff + len + i + 2];
-                s3 += lut[stm[i + 3] & 0xFFFF] * ow[wOff + i + 3] + lut[nstm[i + 3] & 0xFFFF] * ow[wOff + len + i + 3];
-                s4 += lut[stm[i + 4] & 0xFFFF] * ow[wOff + i + 4] + lut[nstm[i + 4] & 0xFFFF] * ow[wOff + len + i + 4];
-                s5 += lut[stm[i + 5] & 0xFFFF] * ow[wOff + i + 5] + lut[nstm[i + 5] & 0xFFFF] * ow[wOff + len + i + 5];
-                s6 += lut[stm[i + 6] & 0xFFFF] * ow[wOff + i + 6] + lut[nstm[i + 6] & 0xFFFF] * ow[wOff + len + i + 6];
-                s7 += lut[stm[i + 7] & 0xFFFF] * ow[wOff + i + 7] + lut[nstm[i + 7] & 0xFFFF] * ow[wOff + len + i + 7];
+            int s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            for (int i = 0; i < len; i += 4) {
+                int c0 = clampQa(stm[i]), d0 = clampQa(nstm[i]);
+                int c1 = clampQa(stm[i + 1]), d1 = clampQa(nstm[i + 1]);
+                int c2 = clampQa(stm[i + 2]), d2 = clampQa(nstm[i + 2]);
+                int c3 = clampQa(stm[i + 3]), d3 = clampQa(nstm[i + 3]);
+                s0 += ((c0 * c0) >> 4) * ow[wOff + i] + ((d0 * d0) >> 4) * ow[wOff + len + i];
+                s1 += ((c1 * c1) >> 4) * ow[wOff + i + 1] + ((d1 * d1) >> 4) * ow[wOff + len + i + 1];
+                s2 += ((c2 * c2) >> 4) * ow[wOff + i + 2] + ((d2 * d2) >> 4) * ow[wOff + len + i + 2];
+                s3 += ((c3 * c3) >> 4) * ow[wOff + i + 3] + ((d3 * d3) >> 4) * ow[wOff + len + i + 3];
             }
-            return s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7;
+            return s0 + s1 + s2 + s3;
+        }
+
+        private static int clampQa(short x) {
+            return x <= 0 ? 0 : (x >= QA ? QA : x);
+        }
+
+        @Override
+        public int forwardPairwise(short[] stm, short[] nstm, short[] ow, int wOff, int half) {
+            int s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            for (int i = 0; i < half; i += 4) {
+                s0 += clampQa(stm[i]) * clampQa(stm[half + i]) * ow[wOff + i]
+                        + clampQa(nstm[i]) * clampQa(nstm[half + i]) * ow[wOff + half + i];
+                s1 += clampQa(stm[i + 1]) * clampQa(stm[half + i + 1]) * ow[wOff + i + 1]
+                        + clampQa(nstm[i + 1]) * clampQa(nstm[half + i + 1]) * ow[wOff + half + i + 1];
+                s2 += clampQa(stm[i + 2]) * clampQa(stm[half + i + 2]) * ow[wOff + i + 2]
+                        + clampQa(nstm[i + 2]) * clampQa(nstm[half + i + 2]) * ow[wOff + half + i + 2];
+                s3 += clampQa(stm[i + 3]) * clampQa(stm[half + i + 3]) * ow[wOff + i + 3]
+                        + clampQa(nstm[i + 3]) * clampQa(nstm[half + i + 3]) * ow[wOff + half + i + 3];
+            }
+            return s0 + s1 + s2 + s3;
         }
     }
 
@@ -81,20 +100,19 @@ public final class Nnue {
 
     static short[] ftWeight = null;   // [INPUT_SIZE * HL]
     static short[] ftBias = null;     // [HL]
-    static short[] outWeight = null;  // [OB * 2 * HL]
+    static short[] outWeight = null;  // [OB * HL] (pairwise: 2 * (HL/2) per bucket)
     static int[] outBias = null;      // [OB]
 
-    private static final int[] KING_BUCKET = new int[64];
-
-    static {
-        for (int sq = 0; sq < 64; sq++) {
-            KING_BUCKET[sq] = 0;
-        }
-        for (int x = -32768; x < 32768; x++) {
-            int c = x < 0 ? 0 : (x > QA ? QA : x);
-            SCRELU_LUT[x & 0xFFFF] = (c * c) >> 4;
-        }
-    }
+    private static final int[] KING_BUCKET = {
+         0,  1,  2,  3,  3,  2,  1,  0,
+         4,  5,  6,  7,  7,  6,  5,  4,
+         8,  8,  9,  9,  9,  9,  8,  8,
+        10, 10, 11, 11, 11, 11, 10, 10,
+        12, 12, 13, 13, 13, 13, 12, 12,
+        12, 12, 13, 13, 13, 13, 12, 12,
+        14, 14, 15, 15, 15, 15, 14, 14,
+        14, 14, 15, 15, 15, 15, 14, 14
+    };
 
     private Nnue() {
     }
@@ -155,14 +173,25 @@ public final class Nnue {
         int qa = readIntLE(in);
         int qb = readIntLE(in);
         int scale = readIntLE(in);
+        int pairwise = readIntLE(in);
+        int hmGe4 = readIntLE(in);
+        int denomMode = readIntLE(in);
 
-        if (version != 2 || kb != KB || hl != HL || ob != OB || qa != QA || qb != QB || scale != SCALE) {
+        if (version != 3 || kb != KB || hl != HL || ob != OB || qa != QA || qb != QB
+                || scale != SCALE || pairwise != 1 || hmGe4 != 1 || denomMode != 1) {
             return false;
+        }
+
+        int[] newBuckets = new int[64];
+        for (int i = 0; i < 64; i++) {
+            int b = readIntLE(in);
+            if (b < 0 || b >= KB) return false;
+            newBuckets[i] = b;
         }
 
         short[] newFtW = new short[INPUT_SIZE * HL];
         short[] newFtB = new short[HL];
-        short[] newOutW = new short[OB * 2 * HL];
+        short[] newOutW = new short[OB * HL];
         int[] newOutB = new int[OB];
 
         for (int i = 0; i < newFtW.length; i++) newFtW[i] = readShortLE(in);
@@ -170,6 +199,7 @@ public final class Nnue {
         for (int i = 0; i < newOutW.length; i++) newOutW[i] = readShortLE(in);
         for (int i = 0; i < newOutB.length; i++) newOutB[i] = readIntLE(in);
 
+        System.arraycopy(newBuckets, 0, KING_BUCKET, 0, 64);
         ftWeight = newFtW;
         ftBias = newFtB;
         outWeight = newOutW;
@@ -236,7 +266,7 @@ public final class Nnue {
     public static int bucketHmCode(Board board, int persp) {
         int kSq = board.kingSq[persp];
         if (kSq < 0) return 0;
-        int hmBit = ((kSq & 7) < 4) ? 1 : 0;
+        int hmBit = ((kSq & 7) >= 4) ? 1 : 0;
         int hm = (hmBit != 0) ? 7 : 0;
         int vf = (persp == 1) ? 56 : 0;
         int kMirSq = (kSq ^ vf) ^ hm;
@@ -271,15 +301,15 @@ public final class Nnue {
     private static int forwardOutput(Board board, short[] accW, short[] accB) {
         int pieceCount = Long.bitCount(board.occ[2]);
         int bucket = Math.min(OB - 1, Math.max(0, (pieceCount - 2) / 4));
-        int wOff = bucket * (2 * HL);
+        int wOff = bucket * HL;
 
         short[] stm = board.whiteToMove ? accW : accB;
         short[] nstm = board.whiteToMove ? accB : accW;
         short[] ow = outWeight;
 
-        int sum = KERNEL.forwardScrelu(stm, nstm, ow, wOff, HL);
+        int sum = KERNEL.forwardPairwise(stm, nstm, ow, wOff, HL >>> 1);
         long scaled = (long) sum + outBias[bucket];
-        return (int) ((scaled * SCALE) / (4096L * QB));
+        return (int) ((scaled * SCALE) / PAIRWISE_DENOM);
     }
 
     public static final class State {
@@ -394,11 +424,13 @@ public final class Nnue {
             bHmCode[nextPly][0] = bHmCode[prev][0];
             bHmCode[nextPly][1] = bHmCode[prev][1];
             if (piece == Board.WK) {
-                int kMirSq = (to ^ 56) ^ (((to & 7) < 4) ? 7 : 0);
-                bHmCode[nextPly][1] = (KING_BUCKET[kMirSq] << 1) | (((to & 7) < 4) ? 1 : 0);
+                int hmBit = ((to & 7) >= 4) ? 1 : 0;
+                int kMirSq = (to ^ 56) ^ ((hmBit != 0) ? 7 : 0);
+                bHmCode[nextPly][1] = (KING_BUCKET[kMirSq] << 1) | hmBit;
             } else if (piece == Board.BK) {
-                int kMirSq = to ^ (((to & 7) < 4) ? 7 : 0);
-                bHmCode[nextPly][0] = (KING_BUCKET[kMirSq] << 1) | (((to & 7) < 4) ? 1 : 0);
+                int hmBit = ((to & 7) >= 4) ? 1 : 0;
+                int kMirSq = to ^ ((hmBit != 0) ? 7 : 0);
+                bHmCode[nextPly][0] = (KING_BUCKET[kMirSq] << 1) | hmBit;
             }
             valid[nextPly][0] = false;
             valid[nextPly][1] = false;

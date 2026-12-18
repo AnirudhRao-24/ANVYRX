@@ -80,4 +80,28 @@ public final class NnueVector implements NnueKernel {
         }
         return acc0.add(acc1).reduceLanes(VectorOperators.ADD);
     }
+
+    @Override
+    public int forwardPairwise(short[] stm, short[] nstm, short[] ow, int wOff, int half) {
+        IntVector acc0 = IntVector.zero(IS);
+        IntVector acc1 = IntVector.zero(IS);
+        for (int i = 0; i < half; i += I_STEP) {
+            ShortVector s0 = ShortVector.fromArray(SS_HALF, stm, i).max(ZERO_S).min(QA_S);
+            ShortVector s1 = ShortVector.fromArray(SS_HALF, stm, half + i).max(ZERO_S).min(QA_S);
+            ShortVector n0 = ShortVector.fromArray(SS_HALF, nstm, i).max(ZERO_S).min(QA_S);
+            ShortVector n1 = ShortVector.fromArray(SS_HALF, nstm, half + i).max(ZERO_S).min(QA_S);
+
+            IntVector s0i = (IntVector) s0.convertShape(VectorOperators.S2I, IS, 0);
+            IntVector s1i = (IntVector) s1.convertShape(VectorOperators.S2I, IS, 0);
+            IntVector n0i = (IntVector) n0.convertShape(VectorOperators.S2I, IS, 0);
+            IntVector n1i = (IntVector) n1.convertShape(VectorOperators.S2I, IS, 0);
+
+            IntVector sw = (IntVector) ShortVector.fromArray(SS_HALF, ow, wOff + i).convertShape(VectorOperators.S2I, IS, 0);
+            IntVector nw = (IntVector) ShortVector.fromArray(SS_HALF, ow, wOff + half + i).convertShape(VectorOperators.S2I, IS, 0);
+
+            acc0 = acc0.add(s0i.mul(s1i).mul(sw));
+            acc1 = acc1.add(n0i.mul(n1i).mul(nw));
+        }
+        return acc0.add(acc1).reduceLanes(VectorOperators.ADD);
+    }
 }

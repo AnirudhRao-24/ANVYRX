@@ -6,8 +6,8 @@ public class TranspositionTable {
     public static final int BOUND_LOWER = 2;
     public static final int BOUND_UPPER = 3;
 
-    private long[] keys;
-    private long[] data;
+    // Interleaved [key^data, data] in one array; 4 slots (64 bytes) fit inside one CPU cache line.
+    private long[] table;
     private int mask;
     private int size;
     private int generation = 1;
@@ -19,21 +19,18 @@ public class TranspositionTable {
     public void resize(int sizeMb) {
         long clampedMb = Math.max(1L, Math.min(2048L, sizeMb));
         long bytes = clampedMb * 1024L * 1024L;
-        // 16 bytes per entry: 8 (key^data) + 8 (packed data)
         long maxEntries = bytes / 16L;
-        int pow2 = 1;
-        while ((long) (pow2 << 1) <= maxEntries && (pow2 << 1) > 0) {
+        int pow2 = 4;
+        while ((long) (pow2 << 1) <= maxEntries && (pow2 << 2) > 0) {
             pow2 <<= 1;
         }
         size = pow2;
         mask = size - 1;
-        keys = new long[size];
-        data = new long[size];
+        table = new long[size * 2];
     }
 
     public void clear() {
-        Arrays.fill(keys, 0L);
-        Arrays.fill(data, 0L);
+        Arrays.fill(table, 0L);
         generation = 1;
     }
 
@@ -52,11 +49,12 @@ public class TranspositionTable {
     // bit  58:     ttPv (1)
     // bits 59..63: generation (5)
     public long probe(long key) {
-        int idx = (int) (key & mask);
-        long d = data[idx];
-        long k = keys[idx];
-        if ((k ^ d) == key && unpackBound(d) != BOUND_NONE) {
-            return d;
+        int base = ((int) (key & mask) & ~3) << 1;
+        for (int off = 0; off < 8; off += 2) {
+            long d = table[base + off + 1];
+            if ((table[base + off] ^ d) == key && unpackBound(d) != BOUND_NONE) {
+                return d;
+            }
         }
         return 0L;
     }
@@ -66,16 +64,39 @@ public class TranspositionTable {
     }
 
     public void store(long key, int move, int score, int depth, int bound, int ply, boolean ttPv) {
-        int idx = (int) (key & mask);
-        long existingData = data[idx];
-        long existingKey = keys[idx] ^ existingData;
-        boolean sameKey = (existingKey == key && unpackBound(existingData) != BOUND_NONE);
+        int base = ((int) (key & mask) & ~3) << 1;
+        int target = base;
+        int worstVal = Integer.MAX_VALUE;
+        long existingData = 0L;
+        boolean sameKey = false;
 
-        if (!sameKey && unpackBound(existingData) != BOUND_NONE) {
-            int existingDepth = unpackDepth(existingData);
-            int existingGen = unpackGen(existingData);
-            if (existingGen == generation && existingDepth > depth && bound != BOUND_EXACT) {
-                return;
+        for (int off = 0; off < 8; off += 2) {
+            int idx = base + off;
+            long d = table[idx + 1];
+            int b = unpackBound(d);
+            if (b == BOUND_NONE) {
+                target = idx;
+                worstVal = Integer.MIN_VALUE;
+                break;
+            }
+            if ((table[idx] ^ d) == key) {
+                if (bound != BOUND_EXACT && unpackGen(d) == generation && unpackDepth(d) > depth + 3) {
+                    if (move != Move.NONE && unpackMove(d) == Move.NONE) {
+                        long updated = (d & ~0xFFFFFFFFL) | (move & 0xFFFFFFFFL);
+                        table[idx + 1] = updated;
+                        table[idx] = key ^ updated;
+                    }
+                    return;
+                }
+                target = idx;
+                existingData = d;
+                sameKey = true;
+                break;
+            }
+            int val = unpackDepth(d) - 8 * ((generation - unpackGen(d)) & 0x1F);
+            if (val < worstVal) {
+                worstVal = val;
+                target = idx;
             }
         }
 
@@ -89,9 +110,8 @@ public class TranspositionTable {
                 | (pvFlag ? (1L << 58) : 0L)
                 | (((long) generation & 0x1FL) << 59);
 
-        // Lockless XOR verification: reader checks (keys[idx] ^ data[idx]) == key
-        data[idx] = packed;
-        keys[idx] = key ^ packed;
+        table[target + 1] = packed;
+        table[target] = key ^ packed;
     }
 
     public static int unpackMove(long d) {
@@ -123,7 +143,7 @@ public class TranspositionTable {
         int sample = Math.min(1000, size);
         int used = 0;
         for (int i = 0; i < sample; i++) {
-            long d = data[i];
+            long d = table[(i << 1) + 1];
             if (unpackBound(d) != BOUND_NONE && unpackGen(d) == generation) {
                 used++;
             }

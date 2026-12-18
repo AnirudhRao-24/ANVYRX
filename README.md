@@ -1,12 +1,12 @@
 <div align="center">
   <img src="assets/logo.png" alt="Chess v3 Logo" width="140" />
   <h1>Chess v3</h1>
-  <p><strong>A 64-bit bitboard + AVX-512/AVX2 SIMD NNUE Java UCI chess engine — rated ~3,441 CCRL Blitz Elo (+226 Elo over v3.0 / +835 Elo over v3 baseline).</strong></p>
+  <p><strong>A 64-bit bitboard + AVX-512/AVX2 SIMD NNUE Java UCI chess engine — rated 3,583.2 ± 60.6 CCRL Blitz Elo (+141.8 Elo over v3.1 / +368 Elo over v3.0).</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Language-Java%2017%2B-orange?style=flat-square" alt="Language" />
     <img src="https://img.shields.io/badge/Protocol-UCI-blue?style=flat-square" alt="Protocol" />
-    <img src="https://img.shields.io/badge/NNUE-(768%E2%86%92512)%C3%972%E2%86%928-purple?style=flat-square" alt="NNUE" />
-    <img src="https://img.shields.io/badge/CCRL%20Blitz-3441%20%C2%B1%2052%20Elo-brightgreen?style=flat-square" alt="Rating" />
+    <img src="https://img.shields.io/badge/NNUE-(16%C3%97768%E2%86%921024)%C3%972%20Pairwise%E2%86%928-purple?style=flat-square" alt="NNUE" />
+    <img src="https://img.shields.io/badge/CCRL%20Blitz-3583%20%C2%B1%2061%20Elo-brightgreen?style=flat-square" alt="Rating" />
     <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="License" />
   </p>
 </div>
@@ -15,40 +15,42 @@
 
 ## About the Engine
 
-**Chess v3** is the final flagship engine of the Chess Engine series by Anirudh—combining a 64-bit bitboard & magic-slider core, lockless 128-bit Lazy SMP Transposition Table, an **NNUE (`(768 → 512)×2 → 8` SCReLU)** trained on **2.5 billion positions**, deep selective search with staged move picking, and SPSA-tuned pruning on UHO 2024 openings.
+**Chess v3** is the flagship engine of the Chess Engine series by Anirudh—combining a 64-bit bitboard & magic-slider core, lockless 4-way cache-line cluster Transposition Table, an **NNUE (`(16 KB × 768 → 1024)×2 Pairwise SCReLU → 8` with merged Input Factorizer)** trained on **3.5 billion positions** with Bullet CUDA, deep selective search with 2-ply continuation correction history, and SPSA-tuned pruning on UHO 2024 openings.
 
 ### How Chess v3 Thinks
 
 1. **Zero-Allocation 64-Bit Bitboards & Magic Sliders**
    Uses 64-bit `long` piece/occupancy bitboards, precomputed magic sliding attack tables (`Attacks.java`), incremental Zobrist + pawn/non-pawn hashes, and 32-bit packed `int` moves.
 
-2. **Quantized `(768 → 512)×2 → 8` SCReLU NNUE (`chess_v3.nnue`)**
-   - Trained on **2.5B positions** (`25 superbatches`) from the `hydray_v11` dataset using `0.75 * eval + 0.25 * WDL` loss (`int16` feature transformer, `int16`/`int32` output buckets).
-   - Evaluates with lazy **Finny-table** accumulator materialization (`horizontal king mirroring`), auto-selecting **`NnueVector` AVX-512/AVX2 SIMD** (`--add-modules jdk.incubator.vector`) or the cache-friendly 8-way `SCRELU_LUT` fallback, plus endgame material and 50-move rule scaling.
+2. **Quantized `16 KB × 1024` Pairwise SCReLU NNUE (`chess_v3.nnue`)**
+   - Trained via **Bullet CUDA** on **3.5B positions** (`35 superbatches`) from the `hydray_v11` dataset using `0.75 * eval + 0.25 * WDL` loss (`int16` factorizer-merged feature transformer, `int16`/`int32` output buckets).
+   - Evaluates with **16 horizontally mirrored king buckets**, lazy **Finny-table** accumulator materialization, **8 material output buckets**, and auto-detected **`NnueVector` AVX-512/AVX2 SIMD** (`--add-modules jdk.incubator.vector`) or unrolled scalar fallback, plus endgame material and 50-move rule scaling.
 
-3. **Staged Selective Search & SPSA-Tuned Pruning**
-   Staged `MovePicker` (`TT` → good captures by `MVV-LVA + CaptHist` → killers → countermove → `1/2/3/4-ply ContHist` + gravity history with malus → bad captures), `Pawn + Non-Pawn + Continuation Correction History`, `ttPv` & `cutNode` TT tracking, **1024-scale fractional LMR** with deeper LMR re-searches, QSearch TT probing/storing, `ProbCut`, `Double/Negative Singular Extensions + Multi-Cut`, NMP endgame verification, `RFP`, `Razoring`, `IIR`, `Futility/LMP/SEE` pruning, and node-fraction + stability time management—all tuned across **1,920 UHO 2024 SPSA games**.
+3. **4-Way Cache-Line TT, Staged Selective Search & SPSA Pruning**
+   Single-array interleaved **4-way 64-byte cache-line Transposition Table** (`TranspositionTable.java`), staged `MovePicker` (`TT` → good captures by `MVV-LVA + CaptHist` → killers → countermove → `1/2/3/4-ply ContHist` + gravity history with malus → bad captures), `Pawn + Non-Pawn + 1/2-ply Continuation Correction History`, `ttPv` & `cutNode` TT tracking, **1024-scale fractional LMR** with deeper LMR re-searches, QSearch TT probing/storing, `ProbCut`, `Double/Negative Singular Extensions + Multi-Cut`, NMP endgame verification, `RFP`, `Razoring`, `IIR`, `Futility/LMP/SEE` pruning, and adaptive Blitz clock management—SPSA-tuned across **1,920 UHO 2024 games** for Stage 2.
 
 4. **Lazy SMP & Polyglot Opening Book**
    Supports multi-threaded `Threads` Lazy SMP search with shared lockless TT (`Hash` up to `2048 MB`) and optional Polyglot `.bin` book probing (`OwnBook` / `BookFile`).
 
 ---
 
-## Verified Playing Strength
+## Verified Playing Strength (`v3.2`)
 
-Tested in a **180-game UHO 2024 gauntlet** (`UHO_2024_8mvs_+085_+094.epd`, `10s + 0.1s` increment via `fastchess` and `Ordo`, running with `--add-modules jdk.incubator.vector`) against calibrated 3,138–3,425 CCRL Blitz engines—with **0 crashes, 0 timeouts, and 0 illegal moves**:
+Tested in a **250-game UHO 2024 gauntlet** (`UHO_2024_8mvs_+085_+094.epd`, `10s + 0.1s` increment via `fastchess` and `Ordo`, running with `--add-modules jdk.incubator.vector`) against calibrated 3,138–3,425 CCRL Blitz engines—with **0 crashes, 0 timeouts, and 0 illegal moves**:
 
-| Opponent | CCRL Blitz Rating | Chess v3 Score | W / D / L |
+| Opponent | CCRL Blitz Rating | Chess v3 Score | Opponent Score |
 | :--- | :---: | :---: | :---: |
-| **Weiss 1.3** | 3138 | **48.5 / 60** (80.8%) | 44 / 9 / 7 |
-| **Weiss 2.0** | 3319 | **36.5 / 60** (60.8%) | 31 / 11 / 18 |
-| **Ethereal 12.75** | 3425 | **33.5 / 60** (55.8%) | 23 / 21 / 16 |
+| **Weiss 1.3** | 3138 | **75.5 / 83** (91.0%) | 7.5 (9.0%) |
+| **Weiss 2.0** | 3319 | **65.0 / 83** (78.3%) | 18.0 (21.7%) |
+| **Ethereal 12.75** | 3425 | **56.5 / 84** (67.3%) | 27.5 (32.7%) |
 
-* **Overall Anchored Rating (Stage 1):** **`3,441.4 ± 52.4` CCRL Blitz Elo** (`118.5 / 180`, `65.8%` vs. 3138–3425 field)
-* **Stage 1 Progression (`8s + 0.08s` UHO 2024):**
-  * Vector SIMD vs. `v3.0 (3,215)`: **`75.0 / 100`** (**`+190.9 ± 48.6` Elo**, `58W - 34D - 8L`, `100.0% LOS`)
-  * Fractional LMR + Search Upgrades vs. SIMD: **`61.5 / 100`** (**`+81.4 ± 49.4` Elo**, `40W - 43D - 17L`, `99.96% LOS`)
-  * 1,920-game SPSA Sweep vs. Stage 1 Untuned: **`51.0 / 100`** (**`+7.0 ± 43.3` Elo**, `28W - 46D - 26L`, `62.4% LOS`)
+* **Overall Anchored Rating (`v3.2`):** **`3,583.2 ± 60.6` CCRL Blitz Elo** (`197.0 / 250`, `78.8%` vs. 3138–3425 field)
+* **Stage 2 Progression (`8s + 0.08s` UHO 2024):**
+  * Bullet `16 KB × 1024` Pairwise NNUE vs. Stage 1 (`v3.1`, `3,441.4`): **`59.5 / 100`** (**`+66.8 ± 48.1` Elo**, `40W - 39D - 21L`, `99.8% LOS`)
+  * 1,920-game Stage 2 SPSA Tuning vs. Untuned Stage 2: **`87.0 / 160`** (**`+30.5 ± 32.6` Elo**, `48W - 78D - 34L`, `96.8% LOS`)
+  * 2-Way Cache-Line TT + `ContCorr2` + Search Fixes vs. Stage 2 SPSA: **`67.5 / 120`** (**`+43.7 ± 42.3` Elo**, `39W - 57D - 24L`, `98.0% LOS`)
+  * 4-Way Cache-Line TT + Blitz Time Management vs. 2-Way Cluster TT: **`64.5 / 120`** (**`+26.1 ± 42.0` Elo**, `34W - 61D - 25L`, `89.0% LOS`)
+* **Previous Stage 1 Baseline (`v3.1`):** **`3,441.4 ± 52.4` CCRL Blitz Elo** (`118.5 / 180` across the same anchors).
 
 ---
 
@@ -84,9 +86,9 @@ No coding, no setup commands, and no extra weight downloads needed (`chess_v3.nn
 
 ---
 
-## Planned Future Improvements for v3 (Stage 2)
-- Upgrade NNUE to **8–16 King Buckets** (`768`/`1024` hidden neurons, pairwise SCReLU) trained for 40–60+ superbatches via Bullet.
-- Generate high-depth Chess v3 self-play rescoring data and run 5,000+ game SPSA / SPRT sweeps.
+## Planned Future Improvements for v3 (Stage 3 — 3,600+ Target)
+- Upgrade NNUE to multi-layer architecture (`(16 KB → 1024)×2 → 16 → 32 → 1`) trained via Bullet CUDA + SIMD `int8` hidden-layer inference in Java.
+- Generate high-depth Chess v3 self-play rescoring data and run multi-round SPSA / SPRT sweeps.
 
 ---
 
@@ -101,15 +103,17 @@ src/
  ├── Zobrist.java            # 64-bit SplitMix64 Zobrist, pawn & non-pawn hashing
  ├── Move.java               # 32-bit bit-packed move encoding
  ├── MoveGenerator.java      # Bulk legal/pseudo-legal move generation & make/unmake
- ├── TranspositionTable.java # Lockless 128-bit power-of-2 hash table
- ├── Nnue.java               # (768->512)x2->8 SCReLU NNUE with Finny tables & SCRELU_LUT
+ ├── TranspositionTable.java # Lockless 4-way cache-line cluster hash table
+ ├── Nnue.java               # (16x768->1024)x2 Pairwise->8 NNUE with Finny tables
  ├── NnueKernel.java         # NNUE vector/scalar backend abstraction
  ├── NnueVector.java         # AVX-512/AVX2 jdk.incubator.vector SIMD kernel
  ├── Evaluator.java          # Classical PeSTO + positional fallback evaluator
  ├── OpeningBook.java        # Polyglot (.bin) opening book reader
- ├── Search.java             # Lazy SMP, Staged MovePicker, ContHist, CorrHist, ProbCut, Singular & SPSA margins
+ ├── Search.java             # Lazy SMP, Staged MovePicker, ContHist, 1/2-ply CorrHist, ProbCut, Singular & SPSA margins
  └── Perft.java              # Move-generation verifier
-chess_v3.nnue                # Trained quantized NNUE weights (~785 KB)
+chess_v3.nnue                # Quantized Stage 2 Pairwise NNUE weights (~24 MB)
+colab/
+ └── Stage2_Train_ChessV3_Bullet_Colab.ipynb  # Google Colab Free T4 Bullet CUDA trainer
 ```
 
 ---

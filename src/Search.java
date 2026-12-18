@@ -32,28 +32,28 @@ public class Search {
     private static final int LMR_SCALE = 1024;
     private static final int[][] LMR_TABLE = new int[64][64];
 
-    static int tuneAspDelta = 19;
-    static int tuneRfpMult = 95;
-    static int tuneRazorMult = 198;
-    static int tuneNmpBase = 4;
-    static int tuneNmpDiv = 234;
-    static int tuneProbCutMargin = 165;
-    static int tuneProbCutImp = 60;
-    static int tuneFutBase = 48;
-    static int tuneFutMult = 74;
-    static int tuneHistPruneMult = 2308;
-    static int tuneSeeCapMult = 30;
-    static int tuneSeeQuietMult = 38;
-    static int tuneLmrBase = 70;
-    static int tuneLmrDiv = 245;
-    static int tuneHistLmrDiv = 6512;
-    static int tuneDoubleExt = 27;
-    static int tuneLmrCut = 736;
-    static int tuneLmrTtpv = 914;
-    static int tuneLmrImp = 655;
-    static int tuneLmrDeeper = 47;
-    static int tuneMatBase = 791;
-    static int tuneMatRange = 135;
+    static int tuneAspDelta = 24;
+    static int tuneRfpMult = 83;
+    static int tuneRazorMult = 163;
+    static int tuneNmpBase = 5;
+    static int tuneNmpDiv = 212;
+    static int tuneProbCutMargin = 135;
+    static int tuneProbCutImp = 63;
+    static int tuneFutBase = 37;
+    static int tuneFutMult = 78;
+    static int tuneHistPruneMult = 2054;
+    static int tuneSeeCapMult = 17;
+    static int tuneSeeQuietMult = 34;
+    static int tuneLmrBase = 82;
+    static int tuneLmrDiv = 258;
+    static int tuneHistLmrDiv = 8301;
+    static int tuneDoubleExt = 32;
+    static int tuneLmrCut = 807;
+    static int tuneLmrTtpv = 1093;
+    static int tuneLmrImp = 803;
+    static int tuneLmrDeeper = 46;
+    static int tuneMatBase = 653;
+    static int tuneMatRange = 122;
 
     static {
         recomputeLmrTable();
@@ -272,6 +272,7 @@ public class Search {
         final int[][] pawnCorr = new int[2][CORR_SIZE];
         final int[][][] nonPawnCorr = new int[2][2][CORR_SIZE];
         final int[][][] contCorr = new int[2][13][64];
+        final int[][][] contCorr2 = new int[2][13][64];
 
         final int[] evalStack = new int[MAX_DEPTH + 4];
         final int[] moveStack = new int[MAX_DEPTH + 4];
@@ -309,6 +310,7 @@ public class Search {
                 for (int p = 0; p < 13; p++) {
                     for (int sq = 0; sq < 64; sq++) {
                         contCorr[s][p][sq] = 0;
+                        contCorr2[s][p][sq] = 0;
                     }
                 }
             }
@@ -659,7 +661,9 @@ public class Search {
             int rawEval = inCheck ? -INF : evalStatic(ply);
             int staticEval = inCheck ? -INF : correctStaticEval(sideIdx, ply, rawEval);
             evalStack[ply] = staticEval;
-            boolean improving = !inCheck && ply >= 2 && evalStack[ply - 2] != -INF && staticEval > evalStack[ply - 2];
+            int prevEval = (ply >= 2 && evalStack[ply - 2] != -INF) ? evalStack[ply - 2]
+                    : ((ply >= 4 && evalStack[ply - 4] != -INF) ? evalStack[ply - 4] : -INF);
+            boolean improving = !inCheck && prevEval != -INF && staticEval > prevEval;
 
             // 1. Reverse Futility Pruning (RFP)
             if (!isPv && !inCheck && excludedMove == Move.NONE && effectiveDepth <= 8) {
@@ -880,7 +884,7 @@ public class Search {
 
                     score = -negamax(newDepth - reduction, -alpha - 1, -alpha, ply + 1, false, true);
                     if (!shouldReturnAborted() && reduction > 0 && score > alpha) {
-                        int reDepth = newDepth + ((score > bestScore + tuneLmrDeeper && newDepth < effectiveDepth - 1) ? 1 : 0);
+                        int reDepth = newDepth + ((score > bestScore + tuneLmrDeeper && newDepth + 1 < MAX_DEPTH) ? 1 : 0);
                         score = -negamax(reDepth, -alpha - 1, -alpha, ply + 1, false, !cutNode);
                     }
                     if (isPv && !shouldReturnAborted() && score > alpha && score < beta) {
@@ -1356,6 +1360,9 @@ public class Search {
             if (ply > 0 && moveStack[ply - 1] != Move.NONE) {
                 corr += contCorr[side][pieceStack[ply - 1]][Move.to(moveStack[ply - 1])];
             }
+            if (ply > 1 && moveStack[ply - 2] != Move.NONE) {
+                corr += contCorr2[side][pieceStack[ply - 2]][Move.to(moveStack[ply - 2])] / 2;
+            }
             int adjusted = rawEval + (corr >> 8);
             if (adjusted >= MATE_THRESHOLD) return MATE_THRESHOLD - 1;
             if (adjusted <= -MATE_THRESHOLD) return -MATE_THRESHOLD + 1;
@@ -1379,6 +1386,11 @@ public class Search {
                 int pp = pieceStack[ply - 1];
                 int pt = Move.to(moveStack[ply - 1]);
                 contCorr[side][pp][pt] = clampCorr((contCorr[side][pp][pt] * (256 - weight) + scaled * weight) / 256);
+            }
+            if (ply > 1 && moveStack[ply - 2] != Move.NONE) {
+                int pp2 = pieceStack[ply - 2];
+                int pt2 = Move.to(moveStack[ply - 2]);
+                contCorr2[side][pp2][pt2] = clampCorr((contCorr2[side][pp2][pt2] * (256 - weight) + scaled * weight) / 256);
             }
         }
 
