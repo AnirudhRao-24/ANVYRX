@@ -103,6 +103,7 @@ public class Search {
 
     private static volatile boolean stopRequested;
     private static volatile boolean aborted;
+    private static volatile boolean uciManagedStop;
     private static long hardDeadlineNanos;
     private static long nodeLimit;
 
@@ -135,6 +136,16 @@ public class Search {
 
     public static void init() {
         ensureInit();
+    }
+
+    public static void beginUciSearch() {
+        stopRequested = false;
+        aborted = false;
+        uciManagedStop = true;
+    }
+
+    public static void clearUciManaged() {
+        uciManagedStop = false;
     }
 
     public static void requestStop() {
@@ -180,8 +191,11 @@ public class Search {
         ensureInit();
         tt.newSearch();
 
-        stopRequested = false;
-        aborted = false;
+        if (!uciManagedStop) {
+            stopRequested = false;
+            aborted = false;
+        }
+        uciManagedStop = false;
 
         long startNanos = System.nanoTime();
         hardDeadlineNanos = (hardLimitMs >= Long.MAX_VALUE / 8)

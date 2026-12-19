@@ -202,17 +202,20 @@ public final class Nnue {
         if (loaded) {
             return true;
         }
-        String[] candidates = {"chess_v3.nnue", "nnue/chess_v3.nnue"};
+        String[] candidates = {"anvyrx.nnue", "nnue/anvyrx.nnue", "chess_v3.nnue", "nnue/chess_v3.nnue"};
         for (String path : candidates) {
             if (loadFromFile(path)) {
                 return true;
             }
         }
-        try (InputStream res = Nnue.class.getResourceAsStream("/chess_v3.nnue")) {
-            if (res != null && loadFromStream(res, "classpath:/chess_v3.nnue")) {
-                return true;
+        String[] resources = {"/anvyrx.nnue", "/chess_v3.nnue"};
+        for (String resPath : resources) {
+            try (InputStream res = Nnue.class.getResourceAsStream(resPath)) {
+                if (res != null && loadFromStream(res, "classpath:" + resPath)) {
+                    return true;
+                }
+            } catch (IOException ignored) {
             }
-        } catch (IOException ignored) {
         }
         return false;
     }
@@ -225,15 +228,17 @@ public final class Nnue {
         try (InputStream in = new BufferedInputStream(new FileInputStream(trimmed))) {
             return loadFromStream(in, trimmed);
         } catch (IOException e) {
-            if ("chess_v3.nnue".equals(trimmed)) {
-                if (loaded && "classpath:/chess_v3.nnue".equals(loadedName)) {
+            if ("anvyrx.nnue".equals(trimmed) || "chess_v3.nnue".equals(trimmed)) {
+                if (loaded && ("classpath:/anvyrx.nnue".equals(loadedName) || "classpath:/chess_v3.nnue".equals(loadedName))) {
                     return true;
                 }
-                try (InputStream res = Nnue.class.getResourceAsStream("/chess_v3.nnue")) {
-                    if (res != null) {
-                        return loadFromStream(res, "classpath:/chess_v3.nnue");
+                for (String resPath : new String[]{"/anvyrx.nnue", "/chess_v3.nnue"}) {
+                    try (InputStream res = Nnue.class.getResourceAsStream(resPath)) {
+                        if (res != null) {
+                            return loadFromStream(res, "classpath:" + resPath);
+                        }
+                    } catch (IOException ignored) {
                     }
-                } catch (IOException ignored) {
                 }
             }
             return false;

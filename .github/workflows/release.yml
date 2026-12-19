@@ -24,17 +24,17 @@ jobs:
         run: |
           mkdir -p out dist
           javac --add-modules jdk.incubator.vector -d out src/*.java
-          cp chess_v3.nnue out/chess_v3.nnue
-          jar --create --file dist/chess-v3.jar --main-class Main -C out .
+          cp anvyrx.nnue out/anvyrx.nnue
+          jar --create --file dist/anvyrx.jar --main-class Main -C out .
 
       - name: Smoke test JAR
         run: |
-          printf "uci\nisready\nposition startpos\ngo depth 6\nquit\n" | java --add-modules jdk.incubator.vector -jar dist/chess-v3.jar
+          printf "uci\nisready\nposition startpos\ngo depth 6\nquit\n" | java --add-modules jdk.incubator.vector -jar dist/anvyrx.jar
 
       - uses: actions/upload-artifact@v4
         with:
-          name: chess-v3-jar
-          path: dist/chess-v3.jar
+          name: anvyrx-jar
+          path: dist/anvyrx.jar
 
   build-simd-bundle:
     strategy:
@@ -42,14 +42,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            name: chess-v3-linux-x64
-            archive: chess-v3-linux-x64.tar.gz
+            name: anvyrx-linux-x64
+            archive: anvyrx-linux-x64.tar.gz
           - os: windows-latest
-            name: chess-v3-windows-x64
-            archive: chess-v3-windows-x64.zip
+            name: anvyrx-windows-x64
+            archive: anvyrx-windows-x64.zip
           - os: macos-latest
-            name: chess-v3-macos-arm64
-            archive: chess-v3-macos-arm64.tar.gz
+            name: anvyrx-macos-arm64
+            archive: anvyrx-macos-arm64.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -64,17 +64,17 @@ jobs:
         run: |
           mkdir -p out inp pkg dist
           javac --add-modules jdk.incubator.vector -d out src/*.java
-          cp chess_v3.nnue out/chess_v3.nnue
-          jar --create --file inp/chess-v3.jar --main-class Main -C out .
+          cp anvyrx.nnue out/anvyrx.nnue
+          jar --create --file inp/anvyrx.jar --main-class Main -C out .
           jlink --add-modules java.base,jdk.incubator.vector --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output runtime
           EXTRA_OPTS=""
           if [ "${{ runner.os }}" = "Windows" ]; then
             EXTRA_OPTS="--win-console"
           fi
           jpackage --type app-image \
-            --name chess-v3 \
+            --name anvyrx \
             --input inp \
-            --main-jar chess-v3.jar \
+            --main-jar anvyrx.jar \
             --main-class Main \
             --runtime-image runtime \
             $EXTRA_OPTS \
@@ -82,28 +82,28 @@ jobs:
             --java-options "-Xms128m" \
             --java-options "-Xmx3g" \
             --dest pkg
-          if [ -d "pkg/chess-v3" ]; then
-            mv "pkg/chess-v3" "pkg/${{ matrix.name }}"
-          elif [ -d "pkg/chess-v3.app" ]; then
-            mv "pkg/chess-v3.app" "pkg/${{ matrix.name }}.app"
+          if [ -d "pkg/anvyrx" ]; then
+            mv "pkg/anvyrx" "pkg/${{ matrix.name }}"
+          elif [ -d "pkg/anvyrx.app" ]; then
+            mv "pkg/anvyrx.app" "pkg/${{ matrix.name }}.app"
           fi
 
       - name: Smoke test SIMD executable (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          EXE="pkg/${{ matrix.name }}/bin/chess-v3"
+          EXE="pkg/${{ matrix.name }}/bin/anvyrx"
           if [ "${{ runner.os }}" = "macOS" ]; then
-            mv "pkg/chess-v3.app" "pkg/${{ matrix.name }}.app" 2>/dev/null || true
-            EXE="pkg/${{ matrix.name }}.app/Contents/MacOS/chess-v3"
+            mv "pkg/anvyrx.app" "pkg/${{ matrix.name }}.app" 2>/dev/null || true
+            EXE="pkg/${{ matrix.name }}.app/Contents/MacOS/anvyrx"
           fi
-          printf "uci\nisready\nsetoption name EvalFile value chess_v3.nnue\nposition startpos\ngo depth 6\nquit\n" | "$EXE"
+          printf "uci\nisready\nsetoption name EvalFile value anvyrx.nnue\nposition startpos\ngo depth 6\nquit\n" | "$EXE"
 
       - name: Smoke test SIMD executable (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          @("uci", "isready", "setoption name EvalFile value chess_v3.nnue", "position startpos", "go depth 6", "quit") | & ".\pkg\${{ matrix.name }}\chess-v3.exe"
+          @("uci", "isready", "setoption name EvalFile value anvyrx.nnue", "position startpos", "go depth 6", "quit") | & ".\pkg\${{ matrix.name }}\anvyrx.exe"
 
       - name: Archive portable bundle (Unix)
         if: runner.os != 'Windows'
@@ -132,14 +132,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            name: chess-v3-scalar-linux-x64
-            file: chess-v3-scalar-linux-x64
+            name: anvyrx-scalar-linux-x64
+            file: anvyrx-scalar-linux-x64
           - os: windows-latest
-            name: chess-v3-scalar-windows-x64
-            file: chess-v3-scalar-windows-x64.exe
+            name: anvyrx-scalar-windows-x64
+            file: anvyrx-scalar-windows-x64.exe
           - os: macos-latest
-            name: chess-v3-scalar-macos-arm64
-            file: chess-v3-scalar-macos-arm64
+            name: anvyrx-scalar-macos-arm64
+            file: anvyrx-scalar-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -158,19 +158,19 @@ jobs:
         run: |
           mkdir -p out dist
           javac -d out $(ls src/*.java | grep -v NnueVector.java)
-          cp chess_v3.nnue out/chess_v3.nnue
+          cp anvyrx.nnue out/anvyrx.nnue
 
       - name: Build native executable (Unix)
         if: matrix.os != 'windows-latest'
         shell: bash
         run: |
-          native-image -O2 -cp out -H:IncludeResources='chess_v3\.nnue' -o "dist/${{ matrix.name }}" Main
+          native-image -O2 -cp out -H:IncludeResources='anvyrx\.nnue' -o "dist/${{ matrix.name }}" Main
 
       - name: Build native executable (Windows)
         if: matrix.os == 'windows-latest'
         shell: cmd
         run: |
-          native-image -O2 -cp out -H:IncludeResources=chess_v3\.nnue -o dist\${{ matrix.name }} Main
+          native-image -O2 -cp out -H:IncludeResources=anvyrx\.nnue -o dist\${{ matrix.name }} Main
 
       - name: Smoke test native executable (Unix)
         if: matrix.os != 'windows-latest'

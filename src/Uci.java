@@ -3,7 +3,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 
 public class Uci {
-    private static final String ENGINE_NAME = "Chess v3";
+    private static final String ENGINE_NAME = "ANVYRX v3.4.1";
     private static final String ENGINE_AUTHOR = "Anirudh";
     private static final int DEFAULT_DEPTH = 6;
     private static final long MOVE_OVERHEAD_MS = 50L;
@@ -30,7 +30,7 @@ public class Uci {
                 System.out.println("id author " + ENGINE_AUTHOR);
                 System.out.println("option name Hash type spin default 64 min 1 max 2048");
                 System.out.println("option name Threads type spin default 1 min 1 max 16");
-                System.out.println("option name EvalFile type string default chess_v3.nnue");
+                System.out.println("option name EvalFile type string default anvyrx.nnue");
                 System.out.println("option name UseNNUE type check default true");
                 System.out.println("option name OwnBook type check default false");
                 System.out.println("option name BookFile type string default ");
@@ -256,6 +256,7 @@ public class Uci {
         final boolean fInf = infinite;
 
         final boolean fBookEligible = !infinite && depth < 0;
+        Search.beginUciSearch();
         searchThread = new Thread(() -> runSearch(searchBoard, fMaxDepth, fSoft, fHard, fNodes, fInf, fBookEligible), "uci-search");
         searchThread.start();
     }
@@ -264,16 +265,21 @@ public class Uci {
         if (bookEligible && OpeningBook.isEnabled()) {
             int bookMove = OpeningBook.probe(searchBoard);
             if (bookMove != Move.NONE) {
+                Search.clearUciManaged();
                 System.out.println("info string book move");
                 System.out.println("bestmove " + Move.toUci(bookMove));
                 System.out.flush();
                 return;
             }
         }
-        int best = Search.findBestMove(searchBoard, maxDepth, softLimitMs, hardLimitMs, maxNodes, infinite,
-                Uci::printInfo);
-        System.out.println("bestmove " + Move.toUci(best));
-        System.out.flush();
+        try {
+            int best = Search.findBestMove(searchBoard, maxDepth, softLimitMs, hardLimitMs, maxNodes, infinite,
+                    Uci::printInfo);
+            System.out.println("bestmove " + Move.toUci(best));
+            System.out.flush();
+        } finally {
+            Search.clearUciManaged();
+        }
     }
 
     private static void printInfo(int depth, int score, long nodes, long elapsedMs, int hashfull, String pvLine) {
