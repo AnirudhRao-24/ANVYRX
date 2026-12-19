@@ -32,28 +32,28 @@ public class Search {
     private static final int LMR_SCALE = 1024;
     private static final int[][] LMR_TABLE = new int[64][64];
 
-    static int tuneAspDelta = 29;
-    static int tuneRfpMult = 67;
-    static int tuneRazorMult = 162;
-    static int tuneNmpBase = 4;
-    static int tuneNmpDiv = 251;
-    static int tuneProbCutMargin = 135;
-    static int tuneProbCutImp = 71;
-    static int tuneFutBase = 16;
-    static int tuneFutMult = 59;
-    static int tuneHistPruneMult = 2123;
-    static int tuneSeeCapMult = 10;
-    static int tuneSeeQuietMult = 24;
-    static int tuneLmrBase = 89;
-    static int tuneLmrDiv = 225;
-    static int tuneHistLmrDiv = 8136;
-    static int tuneDoubleExt = 34;
-    static int tuneLmrCut = 782;
-    static int tuneLmrTtpv = 1026;
-    static int tuneLmrImp = 954;
-    static int tuneLmrDeeper = 54;
-    static int tuneMatBase = 511;
-    static int tuneMatRange = 160;
+    static int tuneAspDelta = 27;
+    static int tuneRfpMult = 57;
+    static int tuneRazorMult = 144;
+    static int tuneNmpBase = 5;
+    static int tuneNmpDiv = 256;
+    static int tuneProbCutMargin = 160;
+    static int tuneProbCutImp = 77;
+    static int tuneFutBase = 27;
+    static int tuneFutMult = 62;
+    static int tuneHistPruneMult = 2172;
+    static int tuneSeeCapMult = 4;
+    static int tuneSeeQuietMult = 20;
+    static int tuneLmrBase = 96;
+    static int tuneLmrDiv = 249;
+    static int tuneHistLmrDiv = 7878;
+    static int tuneDoubleExt = 25;
+    static int tuneLmrCut = 821;
+    static int tuneLmrTtpv = 1116;
+    static int tuneLmrImp = 1013;
+    static int tuneLmrDeeper = 53;
+    static int tuneMatBase = 399;
+    static int tuneMatRange = 137;
 
     static {
         recomputeLmrTable();
@@ -283,6 +283,13 @@ public class Search {
         final int[] doubleExtStack = new int[MAX_DEPTH + 4];
         final int[] seeGain = new int[32];
 
+        private static final int EVAL_HASH_SIZE = 1 << 18;
+        private static final int EVAL_HASH_MASK = EVAL_HASH_SIZE - 1;
+        final long[] evalKeys = new long[EVAL_HASH_SIZE];
+        final int[] evalVals = new int[EVAL_HASH_SIZE];
+        int evalHashNetGen = -1;
+        int evalHashMatSig = -1;
+
         final int[][] pvTable = new int[MAX_DEPTH + 4][MAX_DEPTH + 4];
         final int[] pvLength = new int[MAX_DEPTH + 4];
         final int[] prevPv = new int[MAX_DEPTH + 4];
@@ -306,12 +313,19 @@ public class Search {
             java.util.Arrays.fill(nonPawnCorr, 0);
             java.util.Arrays.fill(contCorr, 0);
             java.util.Arrays.fill(contCorr2, 0);
+            java.util.Arrays.fill(evalKeys, 0L);
         }
 
         void prepare(Board src) {
             board = src.copy();
             if (useNnue && Nnue.isLoaded()) {
                 nnue.reset(board);
+                int matSig = (tuneMatBase << 12) ^ tuneMatRange;
+                if (evalHashNetGen != Nnue.getNetGeneration() || evalHashMatSig != matSig) {
+                    java.util.Arrays.fill(evalKeys, 0L);
+                    evalHashNetGen = Nnue.getNetGeneration();
+                    evalHashMatSig = matSig;
+                }
             }
             nodes = 0L;
             prevPvLength = 0;
@@ -411,17 +425,17 @@ public class Search {
                         stabilityCount = 0;
                     }
 
-                    double factor = 1.0;
+                    double factor = Math.max(0.55, Math.min(1.40, 1.52 - 0.95 * bestFrac));
                     if (completedBestMove != prevBestMove) {
-                        factor *= 1.25;
-                    } else if (stabilityCount >= 4 && bestFrac >= 0.82) {
-                        factor *= 0.62;
-                    } else if (stabilityCount >= 2 && bestFrac >= 0.70) {
-                        factor *= 0.80;
+                        factor *= 1.20;
+                    } else if (stabilityCount >= 4) {
+                        factor *= 0.88;
+                    } else if (stabilityCount >= 2) {
+                        factor *= 0.94;
                     }
 
                     if (completedBestScore <= prevBestScore - 25) {
-                        factor *= 1.30;
+                        factor *= 1.28;
                     } else if (completedBestScore >= prevBestScore + 40 && stabilityCount >= 2) {
                         factor *= 0.88;
                     }
@@ -657,7 +671,8 @@ public class Search {
 
             // 3. Null-Move Pruning (NMP)
             if (!isPv && !inCheck && excludedMove == Move.NONE
-                    && effectiveDepth >= 3 && staticEval >= beta && board.nonPawnCount[sideIdx] > 0) {
+                    && effectiveDepth >= 3 && staticEval >= beta && board.nonPawnCount[sideIdx] > 0
+                    && (ttData == 0L || ttBound != TranspositionTable.BOUND_UPPER || ttScore >= beta)) {
                 int r = tuneNmpBase + effectiveDepth / 5 + Math.min(3, (staticEval - beta) / tuneNmpDiv);
                 int nDepth = Math.max(0, effectiveDepth - 1 - r);
                 moveStack[ply] = Move.NONE;
@@ -731,7 +746,8 @@ public class Search {
             }
 
             // 5. Internal Iterative Reduction (IIR)
-            if (effectiveDepth >= 4 && ttMove == Move.NONE && excludedMove == Move.NONE) {
+            if ((effectiveDepth >= 4 && ttMove == Move.NONE && excludedMove == Move.NONE)
+                    || (cutNode && effectiveDepth >= 7 && (ttData == 0L || ttDepth + 4 <= effectiveDepth))) {
                 effectiveDepth--;
             }
 
@@ -808,7 +824,9 @@ public class Search {
 
                     if (sScore < sBeta) {
                         extension = 1;
-                        if (!isPv && doubleExtStack[ply] < 5 && sScore < sBeta - tuneDoubleExt && ply < MAX_DEPTH - 8) {
+                        if (!isPv && doubleExtStack[ply] < 5 && sScore < sBeta - 3 * tuneDoubleExt && ply < MAX_DEPTH - 8) {
+                            extension = 3;
+                        } else if (!isPv && doubleExtStack[ply] < 5 && sScore < sBeta - tuneDoubleExt && ply < MAX_DEPTH - 8) {
                             extension = 2;
                         }
                     } else if (sBeta >= beta) {
@@ -837,7 +855,7 @@ public class Search {
 
                 moveStack[ply] = move;
                 pieceStack[ply] = movedPieceIdx;
-                doubleExtStack[ply + 1] = doubleExtStack[ply] + (extension == 2 ? 1 : 0);
+                doubleExtStack[ply + 1] = doubleExtStack[ply] + (extension >= 2 ? extension - 1 : 0);
 
                 int newDepth = Math.max(0, effectiveDepth - 1 + extension);
                 int score;
@@ -859,7 +877,7 @@ public class Search {
                             r -= (qHist * LMR_SCALE) / tuneHistLmrDiv;
                             reduction = Math.max(0, Math.min(newDepth - 1, (r + (LMR_SCALE / 2)) >> 10));
                         } else if (isBadCap && !isPv && !givesCheck && effectiveDepth >= 4) {
-                            reduction = 1;
+                            reduction = Math.min(newDepth - 1, 1 + (effectiveDepth >= 7 ? 1 : 0));
                         }
                     }
 
@@ -950,21 +968,23 @@ public class Search {
             boolean inCheck = MoveGenerator.isKingInCheck(board, board.whiteToMove);
             long ttData = tt.probe(board.zobristKey);
             int ttMove = Move.NONE;
+            int ttScoreQ = 0;
+            int ttBoundQ = TranspositionTable.BOUND_NONE;
             boolean ttPv = isPv;
             if (ttData != 0L) {
                 ttMove = TranspositionTable.unpackMove(ttData);
-                int ttScore = TranspositionTable.unpackScore(ttData, ply);
-                int ttBound = TranspositionTable.unpackBound(ttData);
+                ttScoreQ = TranspositionTable.unpackScore(ttData, ply);
+                ttBoundQ = TranspositionTable.unpackBound(ttData);
                 ttPv = ttPv || TranspositionTable.unpackPv(ttData);
                 if (!isPv) {
-                    if (ttBound == TranspositionTable.BOUND_EXACT) {
-                        return ttScore;
+                    if (ttBoundQ == TranspositionTable.BOUND_EXACT) {
+                        return ttScoreQ;
                     }
-                    if (ttBound == TranspositionTable.BOUND_LOWER && ttScore >= beta) {
-                        return ttScore;
+                    if (ttBoundQ == TranspositionTable.BOUND_LOWER && ttScoreQ >= beta) {
+                        return ttScoreQ;
                     }
-                    if (ttBound == TranspositionTable.BOUND_UPPER && ttScore <= alpha) {
-                        return ttScore;
+                    if (ttBoundQ == TranspositionTable.BOUND_UPPER && ttScoreQ <= alpha) {
+                        return ttScoreQ;
                     }
                 }
             }
@@ -1358,9 +1378,20 @@ public class Search {
 
         private int evalStatic(int ply) {
             if (useNnue && Nnue.isLoaded()) {
-                int val = nnue.evaluate(board, ply);
-                int matScale = tuneMatBase + (Math.min(6400, board.nonPawnMaterial) * tuneMatRange) / 6400;
-                val = (val * matScale) >> 10;
+                long key = board.zobristKey;
+                int slot = (int) key & EVAL_HASH_MASK;
+                int val;
+                if (key != 0L && evalKeys[slot] == key) {
+                    val = evalVals[slot];
+                } else {
+                    val = nnue.evaluate(board, ply);
+                    int matScale = tuneMatBase + (Math.min(6400, board.nonPawnMaterial) * tuneMatRange) / 6400;
+                    val = (val * matScale) >> 10;
+                    if (key != 0L) {
+                        evalKeys[slot] = key;
+                        evalVals[slot] = val;
+                    }
+                }
                 if (board.halfMoveClock >= 20) {
                     val = (val * (200 - board.halfMoveClock)) / 200;
                 }

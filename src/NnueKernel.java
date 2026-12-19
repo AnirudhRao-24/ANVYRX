@@ -10,4 +10,12 @@ public interface NnueKernel {
     int forwardScrelu(short[] stm, short[] nstm, short[] ow, int wOff, int len);
 
     int forwardPairwise(short[] stm, short[] nstm, short[] ow, int wOff, int half);
+
+    int forwardCv4n(
+            short[] stm, short[] nstm,
+            short[] w1Row, float[] b1,
+            float[] w2Trans, float[] b2,
+            float[] w3, float[] b3,
+            int bucket,
+            short[] xBuf, float[] l1Out, float[] l2h);
 }

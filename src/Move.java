@@ -41,7 +41,7 @@ public final class Move {
     }
 
     public static boolean isTactical(int move) {
-        return (move & (FLAG_CAPTURE | FLAG_EP)) != 0 || promo(move) != 0;
+        return (move & (FLAG_CAPTURE | FLAG_EP | 0xF000)) != 0;
     }
 
     public static String toUci(int move) {

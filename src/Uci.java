@@ -236,8 +236,8 @@ public class Uci {
                 base = Math.min(usable, Math.max(10L, remaining / 2L));
             }
 
-            hardLimitMs = Math.min(usable, Math.max(15L, Math.min(remaining / 3L + inc, base * 2L)));
-            softLimitMs = Math.min(hardLimitMs, Math.max(10L, (base * 7L) / 10L));
+            hardLimitMs = Math.min(usable, Math.max(15L, Math.min(remaining / 3L + inc, (base * 22L) / 10L)));
+            softLimitMs = Math.min(hardLimitMs, Math.max(10L, (base * 80L) / 100L));
         } else if (nodes > 0) {
             maxDepth = (depth > 0) ? depth : Search.MAX_DEPTH;
             softLimitMs = Long.MAX_VALUE / 4;

@@ -8,7 +8,7 @@ import java.util.Arrays;
 
 public final class Nnue {
     public static final int KB = 16;
-    public static final int HL = 1024;
+    public static volatile int HL = 1024;
     public static final int OB = 8;
     public static final int INPUT_SIZE = KB * 768; // 12288
     public static final int QA = 255;
@@ -92,16 +92,85 @@ public final class Nnue {
             }
             return s0 + s1 + s2 + s3;
         }
+
+        @Override
+        public int forwardCv4n(
+                short[] stm, short[] nstm,
+                short[] w1Row, float[] b1,
+                float[] w2Trans, float[] b2,
+                float[] w3, float[] b3,
+                int bucket,
+                short[] xBuf, float[] l1Out, float[] l2h) {
+            int half = HL >>> 1;
+            for (int i = 0; i < half; i++) {
+                int s0 = clampQa(stm[i]);
+                int s1 = clampQa(stm[half + i]);
+                xBuf[i] = (short) ((s0 * (s1 >>> 1)) >>> 8);
+
+                int n0 = clampQa(nstm[i]);
+                int n1 = clampQa(nstm[half + i]);
+                xBuf[half + i] = (short) ((n0 * (n1 >>> 1)) >>> 8);
+            }
+
+            float invQ = 512.0f / ((float) QB * QA * QA);
+            int w1Base = bucket * L2 * HL;
+            int b1Base = bucket * L2;
+            for (int j = 0; j < L2; j++) {
+                int rOff = w1Base + j * HL;
+                int sum = 0;
+                for (int k = 0; k < HL; k++) {
+                    sum += xBuf[k] * w1Row[rOff + k];
+                }
+                float act = sum * invQ + b1[b1Base + j];
+                float c = act <= 0.0f ? 0.0f : (act >= 1.0f ? 1.0f : act);
+                l2h[j] = c * c;
+            }
+
+            int b2Base = bucket * L3;
+            for (int k = 0; k < L3; k++) {
+                l1Out[k] = b2[b2Base + k];
+            }
+            int w2Base = bucket * L2 * L3;
+            for (int j = 0; j < L2; j++) {
+                float x = l2h[j];
+                if (x != 0.0f) {
+                    int rOff = w2Base + j * L3;
+                    for (int k = 0; k < L3; k++) {
+                        l1Out[k] += x * w2Trans[rOff + k];
+                    }
+                }
+            }
+
+            float outSum = b3[bucket];
+            int w3Base = bucket * L3;
+            for (int k = 0; k < L3; k++) {
+                float v = l1Out[k];
+                float c = v <= 0.0f ? 0.0f : (v >= 1.0f ? 1.0f : v);
+                outSum += (c * c) * w3[w3Base + k];
+            }
+            return Math.round(outSum * SCALE);
+        }
     }
+
+    public static final int L2 = 16;
+    public static final int L3 = 32;
 
     private static volatile boolean loaded = false;
     private static volatile String loadedName = "";
     private static volatile int netGeneration = 0;
+    private static volatile int netVersion = 3;
 
     static short[] ftWeight = null;   // [INPUT_SIZE * HL]
     static short[] ftBias = null;     // [HL]
-    static short[] outWeight = null;  // [OB * HL] (pairwise: 2 * (HL/2) per bucket)
+    static short[] outWeight = null;  // [OB * HL] (v3 pairwise: 2 * (HL/2) per bucket)
     static int[] outBias = null;      // [OB]
+
+    static short[] cv4nW1Row = null;   // [OB * L2 * HL]
+    static float[] cv4nB1 = null;      // [OB * L2]
+    static float[] cv4nW2Trans = null; // [OB * L2 * L3]
+    static float[] cv4nB2 = null;      // [OB * L3]
+    static float[] cv4nW3 = null;      // [OB * L3]
+    static float[] cv4nB3 = null;      // [OB]
 
     private static final int[] KING_BUCKET = {
          0,  1,  2,  3,  3,  2,  1,  0,
@@ -163,6 +232,9 @@ public final class Nnue {
         DataInputStream in = new DataInputStream(new BufferedInputStream(rawIn, 65536));
         byte[] magic = new byte[4];
         in.readFully(magic);
+        if (magic[0] == 'C' && magic[1] == 'V' && magic[2] == '4' && magic[3] == 'N') {
+            return loadCv4nStream(in, name);
+        }
         if (magic[0] != 'C' || magic[1] != 'V' || magic[2] != '3' || magic[3] != 'N') {
             return false;
         }
@@ -177,7 +249,7 @@ public final class Nnue {
         int hmGe4 = readIntLE(in);
         int denomMode = readIntLE(in);
 
-        if (version != 3 || kb != KB || hl != HL || ob != OB || qa != QA || qb != QB
+        if (version != 3 || kb != KB || (hl != 1024 && hl != 1536 && hl != 2048) || ob != OB || qa != QA || qb != QB
                 || scale != SCALE || pairwise != 1 || hmGe4 != 1 || denomMode != 1) {
             return false;
         }
@@ -189,9 +261,9 @@ public final class Nnue {
             newBuckets[i] = b;
         }
 
-        short[] newFtW = new short[INPUT_SIZE * HL];
-        short[] newFtB = new short[HL];
-        short[] newOutW = new short[OB * HL];
+        short[] newFtW = new short[INPUT_SIZE * hl];
+        short[] newFtB = new short[hl];
+        short[] newOutW = new short[OB * hl];
         int[] newOutB = new int[OB];
 
         for (int i = 0; i < newFtW.length; i++) newFtW[i] = readShortLE(in);
@@ -200,15 +272,90 @@ public final class Nnue {
         for (int i = 0; i < newOutB.length; i++) newOutB[i] = readIntLE(in);
 
         System.arraycopy(newBuckets, 0, KING_BUCKET, 0, 64);
+        HL = hl;
         ftWeight = newFtW;
         ftBias = newFtB;
         outWeight = newOutW;
         outBias = newOutB;
+        netVersion = 3;
         loadedName = name;
         netGeneration++;
         loaded = true;
         warmup();
         return true;
+    }
+
+    private static boolean loadCv4nStream(DataInputStream in, String name) throws IOException {
+        int version = readIntLE(in);
+        int kb = readIntLE(in);
+        int hl = readIntLE(in);
+        int l2 = readIntLE(in);
+        int l3 = readIntLE(in);
+        int ob = readIntLE(in);
+        int qa = readIntLE(in);
+        int qbL1 = readIntLE(in);
+        int scale = readIntLE(in);
+        int pairwise = readIntLE(in);
+        int hmGe4 = readIntLE(in);
+
+        if (version != 4 || kb != KB || (hl != 1024 && hl != 1536 && hl != 2048) || l2 != L2 || l3 != L3 || ob != OB
+                || qa != QA || qbL1 != QB || scale != SCALE || pairwise != 1 || hmGe4 != 1) {
+            return false;
+        }
+
+        int[] newBuckets = new int[64];
+        for (int i = 0; i < 64; i++) {
+            int b = readIntLE(in);
+            if (b < 0 || b >= KB) return false;
+            newBuckets[i] = b;
+        }
+
+        short[] newFtW = new short[INPUT_SIZE * hl];
+        short[] newFtB = new short[hl];
+        byte[] rawW1 = new byte[OB * L2 * hl];
+        short[] newW1Row = new short[OB * L2 * hl];
+        float[] newB1 = new float[OB * L2];
+        float[] newW2Trans = new float[OB * L2 * L3];
+        float[] newB2 = new float[OB * L3];
+        float[] newW3 = new float[OB * L3];
+        float[] newB3 = new float[OB];
+
+        for (int i = 0; i < newFtW.length; i++) newFtW[i] = readShortLE(in);
+        for (int i = 0; i < newFtB.length; i++) newFtB[i] = readShortLE(in);
+        in.readFully(rawW1);
+        for (int i = 0; i < newW1Row.length; i++) newW1Row[i] = rawW1[i];
+        for (int i = 0; i < newB1.length; i++) newB1[i] = readFloatLE(in);
+        for (int b = 0; b < OB; b++) {
+            for (int k = 0; k < L3; k++) {
+                for (int j = 0; j < L2; j++) {
+                    newW2Trans[(b * L2 + j) * L3 + k] = readFloatLE(in);
+                }
+            }
+        }
+        for (int i = 0; i < newB2.length; i++) newB2[i] = readFloatLE(in);
+        for (int i = 0; i < newW3.length; i++) newW3[i] = readFloatLE(in);
+        for (int i = 0; i < newB3.length; i++) newB3[i] = readFloatLE(in);
+
+        System.arraycopy(newBuckets, 0, KING_BUCKET, 0, 64);
+        HL = hl;
+        ftWeight = newFtW;
+        ftBias = newFtB;
+        cv4nW1Row = newW1Row;
+        cv4nB1 = newB1;
+        cv4nW2Trans = newW2Trans;
+        cv4nB2 = newB2;
+        cv4nW3 = newW3;
+        cv4nB3 = newB3;
+        netVersion = 4;
+        loadedName = name;
+        netGeneration++;
+        loaded = true;
+        warmup();
+        return true;
+    }
+
+    private static float readFloatLE(DataInputStream in) throws IOException {
+        return Float.intBitsToFloat(readIntLE(in));
     }
 
     public static void warmup() {
@@ -229,10 +376,12 @@ public final class Nnue {
     }
 
     public static synchronized void installTestNet(short[] wFt, short[] bFt, short[] wOut, int[] bOut) {
+        HL = bFt.length;
         ftWeight = wFt;
         ftBias = bFt;
         outWeight = wOut;
         outBias = bOut;
+        netVersion = 3;
         loadedName = "test-net";
         netGeneration++;
         loaded = true;
@@ -281,7 +430,7 @@ public final class Nnue {
         short[] accB = new short[HL];
         computeFresh(board, 1, bucketHmCode(board, 1), accW);
         computeFresh(board, 0, bucketHmCode(board, 0), accB);
-        return forwardOutput(board, accW, accB);
+        return forwardOutput(board, accW, accB, new short[HL], new float[L3], new float[L2]);
     }
 
     private static void computeFresh(Board board, int persp, int bHm, short[] dst) {
@@ -298,13 +447,21 @@ public final class Nnue {
         }
     }
 
-    private static int forwardOutput(Board board, short[] accW, short[] accB) {
+    private static int forwardOutput(Board board, short[] accW, short[] accB, short[] xBuf, float[] scratchOut, float[] l2h) {
         int pieceCount = Long.bitCount(board.occ[2]);
         int bucket = Math.min(OB - 1, Math.max(0, (pieceCount - 2) / 4));
-        int wOff = bucket * HL;
 
         short[] stm = board.whiteToMove ? accW : accB;
         short[] nstm = board.whiteToMove ? accB : accW;
+
+        if (netVersion == 4) {
+            return KERNEL.forwardCv4n(
+                    stm, nstm,
+                    cv4nW1Row, cv4nB1, cv4nW2Trans, cv4nB2, cv4nW3, cv4nB3,
+                    bucket, xBuf, scratchOut, l2h);
+        }
+
+        int wOff = bucket * HL;
         short[] ow = outWeight;
 
         int sum = KERNEL.forwardPairwise(stm, nstm, ow, wOff, HL >>> 1);
@@ -315,7 +472,8 @@ public final class Nnue {
     public static final class State {
         private static final int MAX_PLY = Search.MAX_DEPTH + 10;
 
-        private final short[][][] acc = new short[MAX_PLY][2][HL];
+        private short[][][] accPool = new short[MAX_PLY][2][0];
+        private short[][][] acc = new short[MAX_PLY][2][0];
         private final boolean[][] valid = new boolean[MAX_PLY][2];
         private final int[][] bHmCode = new int[MAX_PLY][2];
 
@@ -324,11 +482,31 @@ public final class Nnue {
         private final int[][] dirtySq = new int[MAX_PLY][4];
         private final boolean[][] dirtyAdd = new boolean[MAX_PLY][4];
 
-        private final short[][][][] finnyAcc = new short[2][KB][2][HL];
+        private short[][][][] finnyAcc = new short[2][KB][2][0];
         private final long[][][][] finnyBB = new long[2][KB][2][12];
         private final int[] finnySubOffs = new int[32];
         private final int[] finnyAddOffs = new int[32];
+        private short[] cv4nXBuf = new short[0];
+        private final float[] cv4nScratchOut = new float[L3];
+        private final float[] cv4nL2h = new float[L2];
+        private int allocHl = 0;
         private int lastNetGen = -1;
+
+        private void ensureAlloc() {
+            int hl = HL;
+            if (allocHl != hl) {
+                accPool = new short[MAX_PLY][2][hl];
+                acc = new short[MAX_PLY][2][];
+                for (int p = 0; p < MAX_PLY; p++) {
+                    acc[p][0] = accPool[p][0];
+                    acc[p][1] = accPool[p][1];
+                }
+                finnyAcc = new short[2][KB][2][hl];
+                cv4nXBuf = new short[hl];
+                allocHl = hl;
+                lastNetGen = -1;
+            }
+        }
 
         public void reset(Board board) {
             if (!loaded) {
@@ -348,6 +526,7 @@ public final class Nnue {
 
         public void initFinny() {
             if (!loaded) return;
+            ensureAlloc();
             for (int p = 0; p < 2; p++) {
                 for (int b = 0; b < KB; b++) {
                     for (int h = 0; h < 2; h++) {
@@ -447,7 +626,7 @@ public final class Nnue {
             }
             materialize(board, ply, 1);
             materialize(board, ply, 0);
-            return forwardOutput(board, acc[ply][1], acc[ply][0]);
+            return forwardOutput(board, acc[ply][1], acc[ply][0], cv4nXBuf, cv4nScratchOut, cv4nL2h);
         }
 
         private void materialize(Board board, int ply, int persp) {
@@ -465,8 +644,14 @@ public final class Nnue {
                 short[] ftw = ftWeight;
                 for (int p = anc + 1; p <= ply; p++) {
                     short[] srcAcc = acc[p - 1][persp];
-                    short[] dstAcc = acc[p][persp];
                     int dc = dirtyCount[p];
+                    if (dc == 0) {
+                        acc[p][persp] = srcAcc;
+                        valid[p][persp] = true;
+                        continue;
+                    }
+                    short[] dstAcc = accPool[p][persp];
+                    acc[p][persp] = dstAcc;
                     int[] dp = dirtyPiece[p];
                     int[] ds = dirtySq[p];
                     boolean[] da = dirtyAdd[p];
@@ -546,7 +731,9 @@ public final class Nnue {
                 KERNEL.addRow(fAcc, ftw, finnyAddOffs[ai++], HL);
             }
 
-            System.arraycopy(fAcc, 0, acc[ply][persp], 0, HL);
+            short[] dstAcc = accPool[ply][persp];
+            acc[ply][persp] = dstAcc;
+            System.arraycopy(fAcc, 0, dstAcc, 0, HL);
             valid[ply][persp] = true;
         }
     }
