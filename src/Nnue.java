@@ -221,9 +221,21 @@ public final class Nnue {
         if (path == null || path.trim().isEmpty()) {
             return false;
         }
-        try (InputStream in = new BufferedInputStream(new FileInputStream(path.trim()))) {
-            return loadFromStream(in, path.trim());
+        String trimmed = path.trim();
+        try (InputStream in = new BufferedInputStream(new FileInputStream(trimmed))) {
+            return loadFromStream(in, trimmed);
         } catch (IOException e) {
+            if ("chess_v3.nnue".equals(trimmed)) {
+                if (loaded && "classpath:/chess_v3.nnue".equals(loadedName)) {
+                    return true;
+                }
+                try (InputStream res = Nnue.class.getResourceAsStream("/chess_v3.nnue")) {
+                    if (res != null) {
+                        return loadFromStream(res, "classpath:/chess_v3.nnue");
+                    }
+                } catch (IOException ignored) {
+                }
+            }
             return false;
         }
     }

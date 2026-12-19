@@ -36,20 +36,110 @@ jobs:
           name: chess-v3-jar
           path: dist/chess-v3.jar
 
-  build-native:
+  build-simd-bundle:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             name: chess-v3-linux-x64
-            file: chess-v3-linux-x64
+            archive: chess-v3-linux-x64.tar.gz
           - os: windows-latest
             name: chess-v3-windows-x64
-            file: chess-v3-windows-x64.exe
+            archive: chess-v3-windows-x64.zip
           - os: macos-latest
             name: chess-v3-macos-arm64
-            file: chess-v3-macos-arm64
+            archive: chess-v3-macos-arm64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Compile JAR and build trimmed SIMD app-image
+        shell: bash
+        run: |
+          mkdir -p out inp pkg dist
+          javac --add-modules jdk.incubator.vector -d out src/*.java
+          cp chess_v3.nnue out/chess_v3.nnue
+          jar --create --file inp/chess-v3.jar --main-class Main -C out .
+          jlink --add-modules java.base,jdk.incubator.vector --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output runtime
+          EXTRA_OPTS=""
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            EXTRA_OPTS="--win-console"
+          fi
+          jpackage --type app-image \
+            --name chess-v3 \
+            --input inp \
+            --main-jar chess-v3.jar \
+            --main-class Main \
+            --runtime-image runtime \
+            $EXTRA_OPTS \
+            --java-options "--add-modules=jdk.incubator.vector" \
+            --java-options "-Xms128m" \
+            --java-options "-Xmx3g" \
+            --dest pkg
+          if [ -d "pkg/chess-v3" ]; then
+            mv "pkg/chess-v3" "pkg/${{ matrix.name }}"
+          elif [ -d "pkg/chess-v3.app" ]; then
+            mv "pkg/chess-v3.app" "pkg/${{ matrix.name }}.app"
+          fi
+
+      - name: Smoke test SIMD executable (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          EXE="pkg/${{ matrix.name }}/bin/chess-v3"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            mv "pkg/chess-v3.app" "pkg/${{ matrix.name }}.app" 2>/dev/null || true
+            EXE="pkg/${{ matrix.name }}.app/Contents/MacOS/chess-v3"
+          fi
+          printf "uci\nisready\nsetoption name EvalFile value chess_v3.nnue\nposition startpos\ngo depth 6\nquit\n" | "$EXE"
+
+      - name: Smoke test SIMD executable (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          @("uci", "isready", "setoption name EvalFile value chess_v3.nnue", "position startpos", "go depth 6", "quit") | & ".\pkg\${{ matrix.name }}\chess-v3.exe"
+
+      - name: Archive portable bundle (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ] && [ -d "pkg/${{ matrix.name }}.app" ]; then
+            tar -czf "dist/${{ matrix.archive }}" -C pkg "${{ matrix.name }}.app"
+          else
+            tar -czf "dist/${{ matrix.archive }}" -C pkg "${{ matrix.name }}"
+          fi
+
+      - name: Archive portable bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "pkg\${{ matrix.name }}" -DestinationPath "dist\${{ matrix.archive }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.archive }}
+
+  build-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: chess-v3-scalar-linux-x64
+            file: chess-v3-scalar-linux-x64
+          - os: windows-latest
+            name: chess-v3-scalar-windows-x64
+            file: chess-v3-scalar-windows-x64.exe
+          - os: macos-latest
+            name: chess-v3-scalar-macos-arm64
+            file: chess-v3-scalar-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -100,7 +190,7 @@ jobs:
           path: dist/${{ matrix.file }}
 
   release:
-    needs: [build-jar, build-native]
+    needs: [build-jar, build-simd-bundle, build-native]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
