@@ -1,6 +1,6 @@
 <div align="center">
   <img src="assets/logo.png" alt="ANVYRX Logo" width="140" />
-  <h1>ANVYRX</h1>
+  <h1>ANVYRX (Chess Engine v3)</h1>
   <p><strong>A 64-bit bitboard + AVX-512/AVX2 SIMD NNUE Java UCI chess engine — rated 3,578 ± 28 CCRL Ordo (10+0.1) and 3,529 ± 27 (8+0.08) across 240 games against 3,425–3,632 anchors.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Language-Java%2021%2B-orange?style=flat-square" alt="Language" />
@@ -15,7 +15,7 @@
 
 ## About the Engine
 
-**ANVYRX** (formerly *Chess v3*, starting with **ANVYRX v3.4.1**) is a 100% original pure-Java chess engine by Anirudh—combining a 64-bit bitboard & magic-slider core, lockless 4-way cache-line cluster Transposition Table, a Stage 4 **NNUE (`(16 KB × 768 → 2048)×2 Pairwise → 8` with merged Input Factorizer)** trained from scratch on **5.0 billion positions** with Bullet CUDA, deep selective search with correction history, triple singular extension, and SPSA-tuned pruning.
+**ANVYRX (Chess Engine v3)** (formerly *Chess v3*, branded as **ANVYRX v3.4.1**) is a 100% original pure-Java chess engine by Anirudh—combining a 64-bit bitboard & magic-slider core, lockless 4-way cache-line cluster Transposition Table, a Stage 4 **NNUE (`(16 KB × 768 → 2048)×2 Pairwise → 8` with merged Input Factorizer)** trained from scratch on **5.0 billion positions** with Bullet CUDA, deep selective search with correction history, triple singular extension, and SPSA-tuned pruning.
 
 ### How ANVYRX Thinks
 
